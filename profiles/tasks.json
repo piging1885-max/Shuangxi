@@ -1,0 +1,12 @@
+{
+  "calibrate": {
+    "plan": "我在家裡做一個自動整理影像與備份的工作流程。平日中午前可用算力十五分鐘，晚上有六小時。要下載新的檔案、核對內容、還原三種格式並且生成縮圖，已有舊版不能覆寫。請比較三種安排，列出最危險的假設，說明哪個先做，如何證明沒有漏掉照片。",
+    "code": "Review the following Python for a batch processing library. Fix it to preserve input order, skip empty batches, process each record once, avoid quadratic copies, and propagate exceptions. Include small unit tests and explain the cost. Use Traditional Chinese for the explanation.\n\ndef collect(batches, fn):\n    seen = []\n    for b in batches:\n        seen = [fn(x) for x in b] + seen\n    return sorted(set(seen))",
+    "dialog": "我們繼續聊台灣中部兩天的小旅行。同行的人不喜歡趕路，長輩不適合走樓梯。昨天臨時發現週日的雨勢可能很大，原本排的兩個戶外景點都取消了。請用朋友聊天的口吻，幫我想想怎麼換行程才合理，也說一下哪些資訊要先確認。完全依照題意，不要假設查過即時天氣。"
+  },
+  "holdout": {
+    "logic": "三個團隊各負責一段自動化生產線。前段每小時能完成 180 件，第二段 120 件，末段每 40 分鐘才能運 75 件。中間緩衝各容納 90 件，早上九點從空線開始，貨車整點後四十分鐘首發。當天須送達 720 件，六點前能不能做完？用繁體中文寫給主管，分清楚連續加工與整批出貨，指出哪些資訊還缺。",
+    "program": "請整理這段 TypeScript 網頁表單的狀態管理。找出取消查詢後畫面仍被舊回覆覆蓋的原因。保留 API 的型別，提供一個可以測試的修正，列出正常與失敗案例。\nlet rows: string[] = [];\nasync function update(query: string) { const response = await fetch(\"/demo?q=\" + query); rows = await response.json(); }\nfunction clear() { rows=[]; }",
+    "letter": "我請鄰居臨時代養一隻膽小的貓，牠半夜一直抓門，隔天白天卻不肯吃飯。我想寫一封溫暖的短訊感謝鄰居，並且禮貌地協調這兩天有哪些事可以先幫忙、哪些狀況需要立刻通知我。語氣自然，不要空泛，使用繁體中文。"
+  }
+}

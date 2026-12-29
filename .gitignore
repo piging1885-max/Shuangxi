@@ -3,6 +3,7 @@ __pycache__/
 *.gguf
 *.safetensors
 *.bin
+!/profiles/balanced.bin
 *.o
 *.so
 *.log

@@ -6,6 +6,8 @@
 
 Maya 的 DeepSeek 引擎、共用程式碼和 Intel 原始碼轉換工具適用[根目錄授權](https://github.com/mw00/project-maya/blob/a47693dba72018486d0ead05cc4243b8ca73ea85/LICENSE)。另有[逐項授權清單](https://github.com/mw00/project-maya/blob/a47693dba72018486d0ead05cc4243b8ca73ea85/LICENSES.md)。
 
+`profiles/balanced.bin` 使用同版 Maya 的 [expert-profile-ds4.bin](https://github.com/mw00/project-maya/blob/a47693dba72018486d0ead05cc4243b8ca73ea85/data/expert-profile-ds4.bin) 作為一半的分布來源，另一半為雙溪的合成任務統計。以下 MIT 聲明一併適用於沿用部分。
+
 ```text
 MIT License
 

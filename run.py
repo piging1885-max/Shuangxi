@@ -18,8 +18,36 @@ TABLES = tuple(f"DeepSeek-V4.1-Flash-1214-Maya-XS-IQ1_S-{i:05d}-of-00005.gguf" f
 DRAFT = ("dspark-xs2.json", "dspark-xs2.bin")
 PACK_SHA = "70e3bcd16d174c9ac5a6991fec353ac84ad4566e88ba22e3f8259ec390fdb1a9"
 SERVER_SHA = "47c6108eca0c4c7f8f8a912e1c8f9a18a9c730fc0b1bdb9b8d0cc4b71c85aa53"
-DEFAULT_PROFILE_SHA = "44fb8ea94ba449b1eb2218e867453ff432613ac7fa285ba7087bd683296c97e2"
+MAYA_PROFILE_SHA = "44fb8ea94ba449b1eb2218e867453ff432613ac7fa285ba7087bd683296c97e2"
+BALANCED_SHA = "0f6d08ece174338ea62d4c8a937349e5f24ddf8493d9137439bdb5e87332d74c"
 LOOPBACK = "127.0.0.1"
+
+
+def expert_options(ap):
+    group = ap.add_mutually_exclusive_group()
+    group.add_argument("--expert-preset", choices=("balanced", "maya"),
+                       help="Shuangxi benchmark counts (default: balanced) or original Maya counts")
+    group.add_argument("--expert-profile", type=Path, help="custom read-only 40 x 384 uint32 counts")
+
+
+def select_experts(src, preset=None, custom=None):
+    """Select startup counts independently of the parallel/layered engine build."""
+    if custom is not None:
+        require(preset is None, "select a preset or a custom file")
+        path = custom.resolve(strict=True)
+        name = "custom"
+        expected = None
+    elif preset == "maya":
+        path, name, expected = src / "data/expert-profile-ds4.bin", "maya", MAYA_PROFILE_SHA
+    else:
+        require(preset in (None, "balanced"), "unknown expert preset")
+        path, name, expected = ROOT / "profiles/balanced.bin", "balanced", BALANCED_SHA
+    require(path.is_file() and not path.is_symlink() and path.stat().st_size == 40 * 384 * 4,
+            f"{name}: expected 40 x 384 uint32 counts")
+    if expected:
+        require(hashlib.sha256(path.read_bytes()).hexdigest() == expected,
+                f"{name}: expert profile checksum mismatch")
+    return path, name
 
 
 def normalize(text):
@@ -128,7 +156,7 @@ def main():
     ap.add_argument("--model", type=Path, required=True, help="directory of Huihui IQ3 shards")
     ap.add_argument("--drafter", type=Path, required=True, help="directory of DSpark JSON and BIN")
     ap.add_argument("--split-engram", type=Path, help="optional separate directory of the two XS tables")
-    ap.add_argument("--expert-profile", type=Path, help="read-only 40 x 384 expert counts (default: Maya)")
+    expert_options(ap)
     ap.add_argument("--hash-weights", action="store_true", help="stream every selected file through SHA-256")
     ap.add_argument("--serve", action="store_true", help="start the local server after pack validation")
     ap.add_argument("--port", type=int, default=8095, help="loopback port for --serve")
@@ -147,13 +175,8 @@ def main():
             "incomplete engine directory")
     trusted_source(src / "tools/ds4/pack_gguf.py", PACK_SHA)
     trusted_source(src / "serve/server.py", SERVER_SHA)
-    if a.expert_profile:
-        placement = a.expert_profile.resolve(strict=True)
-        require(placement.is_file() and placement.stat().st_size == 40 * 384 * 4,
-                "expected 40 x 384 uint32 counts")
-    else:
-        placement = src / "data/expert-profile-ds4.bin"
-        trusted_source(placement, DEFAULT_PROFILE_SHA)
+    placement, choice = select_experts(src, a.expert_preset, a.expert_profile)
+    print(f"Engine: {profile} | Expert placement: {choice} (read-only)", flush=True)
     os.umask(0o077)
     verify_weights(model, drafter, tables, a.hash_weights)
     with tempfile.TemporaryDirectory(prefix="shuangxi-") as directory:

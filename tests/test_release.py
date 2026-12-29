@@ -1,14 +1,21 @@
 """Offline checks. No upstream checkout, GPU, network or weights needed."""
+import argparse
+import contextlib
+import io
 import json
 from pathlib import Path
 import sys
+import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "benchmarks"))
+sys.path.insert(0, str(ROOT / "profiles"))
 
 import build
+import calibrate
 import report
 import run
 
@@ -120,6 +127,70 @@ class ModelTests(unittest.TestCase):
             self.assertEqual(env.get("DS4_TP_BORROW"), "1" if name == "parallel" else None)
         with self.assertRaises(ValueError):
             run.recipe("unknown", None, None)
+
+
+class PlacementTests(unittest.TestCase):
+    def test_benchmark_profile_both_engines(self):
+        path, name = run.select_experts(Path("unused"))
+        self.assertEqual(name, "balanced")
+        self.assertEqual((path, name), run.select_experts(Path("unused"), "balanced"))
+        self.assertEqual(build.digest(path.read_bytes()),
+                         "0f6d08ece174338ea62d4c8a937349e5f24ddf8493d9137439bdb5e87332d74c")
+        self.assertEqual(path.stat().st_size, 61440)
+        self.assertTrue(all(abs(sum(row) - 10_000_000) <= 192 for row in calibrate.load(path)))
+        for engine in build.PROFILES:
+            args, _ = run.recipe(engine, Path("pack"), path)
+            self.assertEqual(args[args.index("--expert-profile") + 1], str(path))
+            self.assertIn("--profile-readonly", args)
+
+    def test_maya_and_custom(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            path = root / "data/expert-profile-ds4.bin"
+            path.parent.mkdir()
+            path.write_bytes(bytes(61440))
+            with self.assertRaisesRegex(ValueError, "checksum"):
+                run.select_experts(root, "maya")
+            with patch.object(run, "MAYA_PROFILE_SHA", build.digest(path.read_bytes())):
+                self.assertEqual(run.select_experts(root, "maya"), (path, "maya"))
+            self.assertEqual(run.select_experts(root, custom=path), (path, "custom"))
+            path.write_bytes(b"short")
+            with self.assertRaises(ValueError):
+                run.select_experts(root, custom=path)
+            with self.assertRaises(ValueError):
+                run.select_experts(root, "unknown")
+
+    def test_no_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(run, "ROOT", Path(tmp)):
+            with self.assertRaises(ValueError):
+                run.select_experts(Path(tmp))
+            path = Path(tmp) / "profiles/balanced.bin"
+            path.parent.mkdir()
+            path.write_bytes(bytes(61440))
+            with self.assertRaisesRegex(ValueError, "checksum"):
+                run.select_experts(Path(tmp))
+
+    def test_conflicting_flags(self):
+        ap = argparse.ArgumentParser()
+        run.expert_options(ap)
+        self.assertIsNone(ap.parse_args([]).expert_preset)
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            ap.parse_args(["--expert-preset", "maya", "--expert-profile", "custom.bin"])
+
+    def test_task_normalization(self):
+        tasks = json.loads(build.read(ROOT / "profiles/tasks.json"))
+        self.assertEqual(list(tasks["calibrate"]), ["plan", "code", "dialog"])
+        self.assertEqual(list(tasks["holdout"]), ["logic", "program", "letter"])
+        def histogram(k, n):
+            return [[n if i == k else 0 for i in range(384)]] * 40
+        prior = histogram(0, 900)
+        out = calibrate.blend(prior, histogram(1, 1), histogram(2, 20), histogram(3, 700))
+        self.assertEqual(len(out), 61440)
+        for row in calibrate.ROW.iter_unpack(out):
+            self.assertEqual(row[:4], (5_000_000, 1_666_667, 1_666_667, 1_666_667))
+            self.assertEqual(sum(row[4:]), 0)
+        with self.assertRaises(ValueError):
+            calibrate.blend(prior, prior, prior, histogram(2, 0))
 
 
 class TimingTests(unittest.TestCase):
