@@ -1,0 +1,514 @@
+--- a/src/ds4/ds4_model.cu
++++ b/src/ds4/ds4_model.cu
+@@ -1,3 +1,44 @@
++
++// Shuangxi. Bounded, single-coordinator scheduling for an expert cache.
++// The cursor can advance only after the host has actually queued a swap.
++// The order for a tick is a snapshot. It cannot change under iteration.
++#include <cstddef>
++#include <cstdint>
++
++namespace shuangxi {
++struct Admission {
++    struct Turn {
++        std::size_t first, count;
++        std::size_t at(std::size_t offset) const noexcept {
++            const auto n = first + offset;
++            return n >= count ? n - count : n; // offset < count
++        }
++    };
++    std::size_t next = 0;
++    std::uint64_t ticks = 0, requested = 0, installed = 0, moved = 0;
++    std::uint64_t layers = 0;
++
++    Turn begin(std::size_t count, bool rotate) noexcept {
++        ++ticks;
++        return {rotate && next < count ? next : 0, count};
++    }
++    void submitted(std::size_t i, std::size_t count) noexcept {
++        ++requested;
++        next = (i + 1 < count) ? i + 1 : 0;
++    }
++    void completed(int layer, std::size_t bytes) noexcept {
++        ++installed;
++        moved += bytes;
++        if (layer >= 0 && layer < 40) layers |= std::uint64_t(1) << layer;
++    }
++    unsigned coverage() const noexcept {
++        unsigned n = 0;
++        for (auto v = layers; v; v &= v-1) ++n;
++        return n;
++    }
++};
++} // namespace shuangxi
++
+ // src/ds4/ds4_model.cu - DeepSeek-V4.1-Flash on Maya (see ds4_model.hpp).
+ //
+ // The layer, for one token at position p (DeepSeek's inference/model.py, Block.forward with the lagged pre-mix):
+@@ -126,6 +167,11 @@
+ namespace kc = maya::kernels::cpu;
+ namespace gf = maya::kernels::glmf;
+ namespace gg = maya::ds4::gguf;
++
++namespace gguf {
++    void ws_moe_down_ready(const x3::MoeArgs&,const float*,const float*,float*,
++                           cudaStream_t,const unsigned*,unsigned);
++}
+ namespace fq = maya::ds4::fitq;
+ 
+ #define CK(call)                                                                            \
+@@ -11817,9 +11863,9 @@
+                     const uint32_t* p = prof.data() + (size_t) l.il * g.n_exp;
+                     double sum = 0;
+                     for (int e = 0; e < l.n_exp; ++e) sum += p[e];
+-                    std::vector<double>& s = sh[(size_t) l.il];
++                    std::vector<double>& s = sh[(size_t) l.il]; static constexpr double wsSlope[40]={1.2695,1.2687,0.9562,0.946,1.1175,0.8222,0.847,0.9412,0.8,0.9345,0.9397,0.8868,0.9377,1.0413,0.9574,1.0175,1.0568,1.0143,0.9664,1.0048,1.059,0.8834,0.8555,0.8556,0.8126,0.977,1.0059,1.1097,0.9393,0.983,1.0937,1.0361,1.019,1.1321,1.1413,0.8967,0.9638,0.981,1.2556,0.9236}; static const bool wsOn=[](){const char* q=std::getenv("WS_IQ3_BALANCE"); return q && std::atoi(q)==1;}(); const bool ws_use=wsOn && g.nl==40 && g.n_exp==384 && l.il>=0 && l.il<40; if(ws_use && l.il==0)std::fprintf(stderr,"IQ3 B60: balanced placement enabled\n");
+                     for (int e = 0; e < l.n_exp; ++e)
+-                        s.push_back(0.9 * (sum > 0 ? p[e] / sum : 1.0 / l.n_exp) + 0.1 / l.n_exp);
++                        s.push_back((ws_use?wsSlope[l.il]:1.0)*(0.9 * (sum > 0 ? p[e] / sum : 1.0 / l.n_exp) + 0.1 / l.n_exp));
+                     std::sort(s.begin(), s.end(), std::greater<double>());
+                     pq.push({s[0] / ucount(l), l.il});
+                 }
+@@ -18751,13 +18797,26 @@
+             l.sw_in = -1;
+             --sw_inflight;
+             ++st.swaps;
++            if (sx_stats && !l.mtp) {
++                size_t bytes = 0;
++                for (int m = 0; m < l.nm; ++m) bytes += unit(member(l,m));
++                sx_admit.completed(l.il,bytes);
++            }
++
+         }
+     }
+     // the next moves: per layer the hottest CPU-lane expert the windows used, in place of the coldest VRAM one (and of
+     // the RAM tier's coldest)
++
++    ::shuangxi::Admission sx_admit;
++    const bool sx_rotate = env_f("WS_SX_ROTATE", 0.f) == 1.f;
++    const bool sx_stats = env_f("WS_SX_MOVES", 0.f) == 1.f;
+     void cache_queue() {
+         bool queued = false, rqueued = false;
+-        for (Layer& l : L) {
++        const auto sx_turn = sx_admit.begin(L.size(),sx_rotate);
++        for (size_t sx_j = 0; sx_j < sx_turn.count; ++sx_j) {
++            const auto sx_i = sx_turn.at(sx_j);
++            Layer& l = L[sx_i];
+             if (l.cpu_hits.empty()) continue;
+             std::vector<int> hits;
+             hits.swap(l.cpu_hits);
+@@ -18789,6 +18848,7 @@
+                     if (copy_mode && l.ram[(size_t) best] >= 0) sw.ram = copy_spare[(size_t) l.il];   // (-1: none)
+                     std::lock_guard<std::mutex> lk(sw_mu);
+                     sw_queue.push_back(sw);
++                    sx_admit.submitted(sx_i,L.size());
+                     queued = true;
+                 }
+             }
+@@ -18843,6 +18903,12 @@
+             std::lock_guard<std::mutex> lk(sw_mu);
+             ram_queue.push_back(rs);
+             rqueued = true;
++        }
++        if (sx_stats && (sx_admit.ticks == 1 || (sx_admit.ticks % 64 == 0 && sx_admit.ticks <= 65536))) {
++            std::fprintf(stderr,"SX_MOVES rotate=%d ticks=%llu sent=%llu trunk=%llu bytes=%llu layers=%u\n",
++                         (int)sx_rotate,(unsigned long long)sx_admit.ticks,
++                         (unsigned long long)sx_admit.requested,(unsigned long long)sx_admit.installed,
++                         (unsigned long long)sx_admit.moved, sx_admit.coverage());
+         }
+         if (queued) sw_cv.notify_all();
+         if (rqueued) ram_cv.notify_one();
+@@ -21540,7 +21606,7 @@
+         hq_cv.notify_one();
+     }
+     void helper_loop() {
+-        for (;;) {
++ const bool sync_host = std::getenv("WS_IQ3_HSYNC")!=nullptr; const bool log_h = std::getenv("WS_IQ3_HLOG")!=nullptr;          for (;;) {
+             HelperJob j;
+             {
+                 std::unique_lock<std::mutex> lk(hq_mu);
+@@ -21551,7 +21617,7 @@
+             }
+             if (helper_dead.load(std::memory_order_relaxed)) continue;
+             if (j.tables) helper_tables();
+-            else helper_enqueue(L[(size_t) j.il], (int) (j.seq % kRing), j.seq, j.T);
++ else { const int b = (int)(j.seq % kRing); const volatile unsigned* ready = &reqs[b].seq; if (log_h && j.seq<=5) std::fprintf(stderr,"iq3 helper pop %u layer %d input %u rows %d host %d\n", j.seq,j.il,*ready,j.T,int(sync_host)); if (sync_host) { const double begin=now_ms(); unsigned it=0; while ((int)(*ready-j.seq)<0 && !helper_dead.load(std::memory_order_relaxed)) { if ((++it&1023)==0) { if (now_ms()-begin>kHelperWaitMs) break; std::this_thread::yield(); } cpu_relax(); } std::atomic_thread_fence(std::memory_order_acquire); if (helper_dead.load(std::memory_order_relaxed)) continue; if (*ready!=j.seq) { std::fprintf(stderr,"iq3 helper stale request %u vs %u, use CPU\n",j.seq,*ready); helper_dead.store(true); continue; } } helper_enqueue(L[(size_t) j.il],b,j.seq,j.T); if (log_h && j.seq<=5) std::fprintf(stderr,"iq3 helper sent %u ack %u answer %u\n",j.seq, *(volatile unsigned*)(helper_flags+b),*(volatile unsigned*)(helper_flags+b+kRing)); } 
+         }
+     }
+ 
+@@ -21645,7 +21711,7 @@
+             if (rh_serve) rh_mark(1);
+             if (ok && rh_dout != nullptr)   // (MAYA_MIXED_HELPER hot: the sums out by DMA, then the flag)
+                 ok = cudaMemcpyAsync(rh_hres + (size_t) slot * kWin * D, rh_dout, (size_t) T * D * 4, cudaMemcpyDeviceToHost, helper_st) == cudaSuccess;
+-            if (ok) signal_seq(helper_flags + kRing + slot, sq, helper_st);
++ if (ok) signal_seq(helper_flags + kRing + slot, sq, helper_st); static const bool hs = std::getenv("WS_IQ3_HSYNC")!=nullptr; if (ok && hs) ok = cudaStreamSynchronize(helper_st)==cudaSuccess; 
+             ok = ok && cudaGetLastError() == cudaSuccess;
+         }
+         cudaSetDevice(cur);
+@@ -21679,7 +21745,7 @@
+         }
+         std::atomic_thread_fence(std::memory_order_acquire);
+         st.helper_ms += now_ms() - t0;
+-        if (!ok && !helper_dead.exchange(true))
++ static const bool log_handoff=std::getenv("WS_IQ3_HLOG")!=nullptr; if (log_handoff && (!ok || seq<=5 || (seq%4096==0 && seq<65536u))) std::fprintf(stderr,"iq3 helper complete %u picks %zu input %u ack %u answer %u ok %d ms %.4f\n", seq,hp.size(),*(volatile const unsigned*)&r.seq, *(volatile unsigned*)(helper_flags+slot), *(volatile unsigned*)(helper_flags+kRing+slot),int(ok),now_ms()-t0);          if (!ok && !helper_dead.exchange(true))
+             std::fprintf(stderr, "ds4: helper CUDA%d: no answer to request %u in %.0f ms - the CPU lane takes its picks "
+                                  "from now on\n", helper_id, seq, now_ms() - t0);
+         if (!ok) st.helper_dead = 1;
+@@ -22365,6 +22431,7 @@
+         if (f == nullptr || rtrace != nullptr) return;
+         rtrace = std::fopen(f, "wb");
+         if (rtrace == nullptr) return;
++        std::setvbuf(rtrace,nullptr,_IONBF,0);
+         for (const Layer& l : L) {
+             if (l.mtp) continue;
+             std::vector<int32_t> v;
+@@ -22536,6 +22603,12 @@
+                             picks.push_back({e, t * kPicks + i});
+                         } else if (l.rc_n > 0 && l.slot[(size_t) e] >= l.rc_base && l.slot[(size_t) e] < l.rc_base + l.rc_n)
+                             l.rc_stamp[(size_t) (l.slot[(size_t) e] - l.rc_base)] = rc_clock.load(std::memory_order_relaxed);
++                    }
++                }
++                if (rtrace && li == 0) {
++                    const long bytes = std::ftell(rtrace);
++                    if (bytes < 0 || bytes >= 19L * 262144L) {
++                        std::fclose(rtrace); rtrace = nullptr;
+                     }
+                 }
+                 if (rtrace != nullptr) {
+@@ -25738,7 +25811,7 @@
+                               dtree.p0 == p0 && dtree.y == y && n >= 1 && max_depth >= 1 && drafts[0] == dtree.d0 &&
+                               p0 >= 4 && p0 + kWin + 8 < o.max_context && !drafts_q && lp_k < 0 &&
+                               cur_bias == nullptr && pen_n <= 0 && fly_cfg().window <= 0 && !graphs_on &&
+-                              head_nm() > 1 && hg_slots != nullptr;
++                              false /* IQ3 full host gather */;
+         if (can_tree) {
+             const int max_t = std::min(tree_max_t(), (int) std::min<int64_t>(kWin, o.max_context - p0 - 2));
+             const float mthr = tree_margin();
+@@ -25989,7 +26062,7 @@
+         for (int i = 0; i < n; ++i) tk[i + 1] = drafts[(size_t) i];
+         spec_win = true;
+         graphs_step = true;   // (MAYA_DS4_GRAPHS: a verify window's shape, its own buckets)
+-        const bool fast_greedy = temperature <= 0.0f && head_nm() > 1 && hg_slots != nullptr && lp_k < 0 &&
++        const bool fast_greedy = temperature <= 0.0f && false /* IQ3 full host gather */ && lp_k < 0 &&
+                                  cur_bias == nullptr && pen_n <= 0 && fly_cfg().window <= 0;
+         const double tv = now_ms();
+         bool ok;
+@@ -26268,7 +26341,7 @@
+         {
+             PriorScope ps(prior_now, route_prior);
+             graphs_step = true;   // (MAYA_DS4_GRAPHS: a decode step's window, not a prompt's, may replay a graph)
+-            const bool defer = want_logits && head_nm() > 1 && hg_slots != nullptr && !part_link();
++            const bool defer = want_logits && false /* IQ3 full host gather */ && !part_link();
+             if (defer) {
+                 head_defer_gather = true;
+                 head_greedy_seq = ++hg_seq;
+@@ -35974,7 +36047,19 @@
+                 // Overlap moe_down with CPU MoE on T == 1: run moe_down before wait_seq_add (exact same F32 order).
+                 const bool t1_ol = t1_ol_on && !mx && !fq_m && lead && !zc_nowait && !rhd && !late && !rh_mir() &&
+                                    lane_picks == nullptr && !lane_m;
+-                if (t1_ol) {
++
++                static const bool ws_t1 = [] {
++                    const char* v=std::getenv("WS_IQ3_T1");
++                    return v && std::atoi(v)==1;
++                }();
++                if (ws_t1 && t1_ol_on && mx && !fq_m && nm==1 && lead && !zc_nowait &&
++                    !rhd && !late && !rh_mir() && lane_picks==nullptr && !lane_m && sq!=0) {
++                    static std::atomic<bool> once_t1{false};
++                    if (!once_t1.exchange(true))
++                        std::fprintf(stderr,"IQ3 B60: T1 late wait active at layer %d\n",l.il);
++                    prof_mark(d,4);
++                    gg::ws_moe_down_ready(ma,d.xg,d.sh_out,d.moe_out,s,&resps[slot].seq,sq);
++                } else if (t1_ol) {
+                     x3::MoeArgs md = ma;
+                     md.cpu_part = nullptr;
+                     md.cpu_flag = nullptr;
+--- a/src/ds4/ds4_kernels.cu
++++ b/src/ds4/ds4_kernels.cu
+@@ -1,3 +1,5 @@
++#include <vector>
++#include <cstring>
+ // src/ds4/ds4_kernels.cu - DeepSeek-V4.1's device kernels (see ds4_kernels.cuh).  No fast math here: the rotary
+ // angles, the softmaxes and the roundings follow the reference's F32 arithmetic.  A window's token is blockIdx.y.
+ #include "ds4_kernels.cuh"
+@@ -6167,11 +6169,49 @@
+ }
+ 
+ // x[i] = the members' partials summed in member order (this member's from x, the others' from their host rows)
++
++// A rank keeps its own vector local. Read one published peer value per column.
++// Use exactly the rank order of ar_sum_kernel and the scalar expression of
++// hc_post_kernel. Each lane owns 4 consecutive columns across all channels.
++__global__ void __launch_bounds__(kThreads) sx_post_pair(
++        float* x, const float* peer, int mi, HcPost hp) {
++    pdl_wait();
++    const int q = blockIdx.x * blockDim.x + threadIdx.x;
++    const int t = blockIdx.y;
++    if (q >= hp.dim / 4) return;
++    const int k4 = t * (hp.dim/4) + q;
++    auto* local4 = reinterpret_cast<float4*>(x);
++    const float4 u = local4[k4];
++    const float4 v = ld_fresh(reinterpret_cast<const float4*>(peer)+k4);
++    const float4 lo = mi == 0 ? u : v;
++    const float4 hi = mi == 0 ? v : u;
++    const float4 z = make_float4(__fadd_rn(lo.x,hi.x), __fadd_rn(lo.y,hi.y),
++                                 __fadd_rn(lo.z,hi.z), __fadd_rn(lo.w,hi.w));
++    local4[k4] = z;
++    const float4* res = reinterpret_cast<const float4*>(hp.res) + t*hp.dim + q;
++    float4* out = reinterpret_cast<float4*>(hp.out) + t*hp.dim + q;
++    float4 r[4];
++#pragma unroll
++    for (int j=0; j<4; ++j) r[j]=res[j*(hp.dim/4)];
++#pragma unroll
++    for (int c=0; c<4; ++c) {
++        const float p=hp.post[t*8+c];
++        float4 a=make_float4(p*z.x,p*z.y,p*z.z,p*z.w);
++#pragma unroll
++        for (int j=0; j<4; ++j) {
++            const float e=hp.comb[t*64+j*4+c];
++            a.x += e*r[j].x; a.y += e*r[j].y;
++            a.z += e*r[j].z; a.w += e*r[j].w;
++        }
++        out[c*(hp.dim/4)]=a;
++    }
++}
++
+ __global__ void __launch_bounds__(kThreads) ar_sum_kernel(float* x, int n4, const float* peers, size_t stride,
+                                                          const unsigned* flags, int nm, int mi, int slot, int slots,
+                                                          unsigned seq) {
+     pdl_wait();   // (no pdl_trigger: it waits for the other members mid-kernel - wait_seq_kernel's rule)
+-    if (threadIdx.x == 0)
++    if (flags != nullptr && threadIdx.x == 0)
+         for (int m = 0; m < nm; ++m)
+             if (m != mi) wait_at_least(flags + ((size_t) m * slots + slot) * 32, seq);
+     __syncthreads();
+@@ -8810,6 +8850,10 @@
+ }
+ void markov_pick_top3(const unsigned* slots, int nm, unsigned seq, int* tok1, int* out_tok, float* out_val,
+                       const uint16_t* E, uint16_t* erow, int R, int pick_rank, cudaStream_t s) {
++    if (nm > 1) {
++        std::fprintf(stderr,"IQ3: split Markov is disabled in the host gather trial\n");
++        std::abort();
++    }
+     MAYA_LAUNCH(1, 256, s, markov_pick_top3_kernel)( slots, nm, seq, tok1, out_tok, out_val, E, erow, R, pick_rank);
+ }
+ void argmax_share(const float* row, int vn, int v0, unsigned* slot, unsigned seq, cudaStream_t s) {
+@@ -8823,6 +8867,10 @@
+ }
+ void markov_pick(const unsigned* slots, int nm, unsigned seq, int* tok, const uint16_t* E, uint16_t* erow, int R,
+                  cudaStream_t s) {
++    if (nm > 1) {
++        std::fprintf(stderr,"IQ3: split Markov is disabled in the host gather trial\n");
++        std::abort();
++    }
+     MAYA_LAUNCH(1, 256, s, markov_pick_kernel)( slots, nm, seq, tok, E, erow, R);
+ }
+ void confidence(const float* x, const uint16_t* E, const int* tok, const float* w, int T, int dim, int R, float* out,
+@@ -8868,6 +8916,16 @@
+ // on one card polling a flag another card's kernel writes is not reliable on these drivers (measured on two Arc Pro
+ // B70s: the same two-member all-reduce hung, segfaulted or passed from run to run at one size), so the producer waits
+ // for its copies on the host and writes the flag there; the consumer waits on the host and then copies in.
++
++static void iq3_stage(const char* tag,int rank,unsigned seq,int size) {
++    static std::atomic<unsigned> marks{0};
++    static const bool on=std::getenv("WS_TP_TRACE")!=nullptr;
++    if (!on || marks.load(std::memory_order_relaxed)>=2400u) return;
++    if (marks.fetch_add(1,std::memory_order_relaxed)>=2400u) return;
++    long long t=std::chrono::duration_cast<std::chrono::microseconds>(
++        std::chrono::steady_clock::now().time_since_epoch()).count();
++    std::fprintf(stderr,"IQ3TRACE %lld %s rank=%d seq=%u n=%d\n",t,tag,rank,seq,size);
++}
+ bool host_xfer() {
+ #if defined(MAYA_USE_SYCL)
+     static const bool on = maya::sycl_compat::multi_device();
+@@ -8956,9 +9014,11 @@
+ }
+ void set_flag(unsigned* flag, unsigned v, cudaStream_t s) {
+     if (host_xfer()) {
++        iq3_stage("ack-sync",0,v,0);
+         (void) cudaStreamSynchronize(s);
+         std::atomic_thread_fence(std::memory_order_seq_cst);
+         *(volatile unsigned*) flag = v;
++        iq3_stage("ack-sent",0,v,0);
+         return;
+     }
+     graphs::Dyn dyn;   // (MAYA_DS4_GRAPHS: the flag's value)
+@@ -8970,7 +9030,7 @@
+ }
+ __global__ void __launch_bounds__(kThreads) logits_gather_kernel(const LogitsGather g) {
+     pdl_wait();
+-    if ((int) threadIdx.x < g.n) wait_at_least(g.flags + (size_t) threadIdx.x * g.flag_stride, g.seq);
++    if (g.flags && (int) threadIdx.x < g.n) wait_at_least(g.flags + (size_t) threadIdx.x * g.flag_stride, g.seq);
+     __syncthreads();
+     const int tid = blockIdx.x * blockDim.x + threadIdx.x;
+     const int stride = gridDim.x * blockDim.x;
+@@ -8998,10 +9058,127 @@
+ void logits_gather(const LogitsGather& g, cudaStream_t s) {
+     graphs::Dyn dyn;
+     if (g.n <= 0 || g.rows <= 0) return;
+-    MAYA_LAUNCH(64, kThreads, s, logits_gather_kernel)( g);
+-}
++    iq3_stage("head-enter",0,g.seq,g.rows);
++    if (!host_xfer() || g.flags == nullptr || g.n != 1) {
++        std::fprintf(stderr,"IQ3: expected host gather on a two-card group\n");
++        std::abort();
++    }
++    host_wait(g.flags,g.seq);
++    std::atomic_thread_fence(std::memory_order_seq_cst);
++    if (*(volatile const unsigned*)g.flags != g.seq) {
++        std::fprintf(stderr,"IQ3: unexpected generation at logits gather\n");
++        std::abort();
++    }
++    static thread_local bool shown=false;
++    if (!shown) {
++        std::fprintf(stderr,"IQ3 SYCL host gather %d rows\n",g.rows);
++        shown=true;
++    }
++    LogitsGather staged=g;
++    staged.flags=nullptr;
++    MAYA_LAUNCH(64, kThreads, s, logits_gather_kernel)( staged);
++    iq3_stage("head-queued",0,g.seq,g.rows);
++}
++
++// Wall-time counter on the submitting host thread. There is no GPU timestamp
++// here. Publish includes *all* previous compute on this stream, not just DMA.
++struct SxWall {
++    using Clock = std::chrono::steady_clock;
++    using Point = Clock::time_point;
++    long long publishes=0, waits=0, submissions=0, bytes=0;
++    unsigned calls=0, fused=0, tail=0;
++    static bool enabled() {
++        static const bool yes = std::getenv("WS_SX_SYNC") != nullptr;
++        return yes;
++    }
++    static Point now() { return enabled() ? Clock::now() : Point{}; }
++    static long long span(Point a, Point b) {
++        return std::chrono::duration_cast<std::chrono::nanoseconds>(b-a).count();
++    }
++    void finish(int rank, int count, bool packed, Point a, Point b, Point c) {
++        auto d=Clock::now();
++        publishes+=span(a,b); waits+=span(b,c); submissions+=span(c,d);
++        bytes+=(long long)count*4;
++        fused+=packed;
++        tail+=span(b,c)>=1000000;
++        if (++calls % 2048u==0) {
++            std::fprintf(stderr,"SX_MEET r=%d n=%u fused=%u bytes=%lld pub=%lld peer=%lld enqueue=%lld tail=%u\n",
++                         rank,calls,fused,bytes,publishes,waits,submissions,tail);
++        }
++    }
++};
++static SxWall& sx_wall(int rank) {
++    static thread_local SxWall rank_timers[2];
++    return rank_timers[rank];
++}
++
+ bool allreduce_post(float* x, int n, const ArGroup& a, int mi, unsigned seq, unsigned* cnt, cudaStream_t s,
+                     const HcPost& hp) {
++    // Opt-in fast path for the two Intel devices only. Unexpected windows
++    // fall back to the original sum (which retains its host fence).
++    static const int sx_mode=[] {
++        const char* q=std::getenv("WS_SX_POST");
++        return q && q[0]=='1' && !q[1] ? 1 : q && q[0]=='2' && !q[1] ? 2 : 0;
++    }();
++    if (sx_mode && host_xfer() && a.nm==2 && a.ar2==0 && a.slots>=2 &&
++            mi>=0 && mi<2 && hp.dim==5120 && hp.hc==4 && n>0 && n%hp.dim==0 &&
++            n/hp.dim<=16 && x && a.data && a.flags && hp.post && hp.comb &&
++            hp.res && hp.out && (a.stride & 3)==0 && (size_t)n<=a.stride &&
++            (((uintptr_t)x|(uintptr_t)a.data|(uintptr_t)hp.res|(uintptr_t)hp.out)&15)==0) {
++        const int slot=(int)(seq % (unsigned)a.slots);
++        const size_t own=(size_t)mi*a.slots+slot, other=(size_t)(1-mi)*a.slots+slot;
++        const auto* remote=a.data+other*a.stride;
++        const int rows=n/hp.dim;
++        const size_t len=(size_t)n*sizeof(float);
++        static thread_local unsigned checked[2][17]={};
++        const bool audit=sx_mode==2 && checked[mi][rows]<2;
++        // Use the ordinary transfer, signal and slot reclaim protocol.
++        Xfer xs;
++        xs.n=1; xs.src[0]=x; xs.dst[0]=a.data+own*a.stride; xs.bytes[0]=len;
++        const auto begin=SxWall::now();
++        xfer_put(xs,a.flags+own*32,seq,cnt,s);
++        const auto published=SxWall::now();
++        host_wait(a.flags+other*32,seq);
++        std::atomic_thread_fence(std::memory_order_seq_cst);
++        if (*(volatile const unsigned*)(a.flags+other*32)!=seq) {
++            std::fprintf(stderr,"SX_POST stale rank %d\n",mi);
++            std::abort();
++        }
++        const auto ready=SxWall::now();
++        MAYA_LAUNCH(dim3(cdiv(hp.dim/4,kThreads),rows), kThreads, s, sx_post_pair)(x,remote,mi,hp);
++        if (SxWall::enabled()) sx_wall(mi).finish(mi,n,true,begin,published,ready);
++        static thread_local bool said[2]={};
++        if (!said[mi]) {
++            std::fprintf(stderr,"SX_POST active r=%d rows=%d mode=%d\n",mi,rows,sx_mode);
++            said[mi]=true;
++        }
++        if (audit) {
++            // The rank's own slot contains x before reduction. The peer
++            // cannot reuse its slot until we have reached the next round.
++            // Never log the partial sums, activations or token identities.
++            std::vector<float> fused((size_t)n*5), ref((size_t)n*5);
++            auto read_pair=[&](float* v) {
++                if (cudaMemcpyAsync(v,x,len,cudaMemcpyDeviceToHost,s)!=cudaSuccess ||
++                    cudaMemcpyAsync(v+n,hp.out,len*4,cudaMemcpyDeviceToHost,s)!=cudaSuccess ||
++                    cudaStreamSynchronize(s)!=cudaSuccess) std::abort();
++            };
++            read_pair(fused.data());
++            if (cudaMemcpyAsync(x,a.data+own*a.stride,len,cudaMemcpyHostToDevice,s)!=cudaSuccess) std::abort();
++            const int n4=n/4;
++            const int b=std::max(1,std::min(64,cdiv(n4,kThreads)));
++            MAYA_LAUNCH(b,kThreads,s,ar_sum_kernel)(x,n4,a.data,a.stride,(const unsigned*)nullptr,a.nm,mi,slot,a.slots,seq);
++            hc_post(x,hp.res,hp.post,hp.comb,hp.dim,hp.hc,rows,hp.out,s);
++            read_pair(ref.data());
++            if (std::memcmp(fused.data(),ref.data(),len*5)!=0) {
++                std::fprintf(stderr,"SX_POST MISMATCH r=%d rows=%d\n",mi,rows);
++                std::abort();
++            }
++            ++checked[mi][rows];
++            std::fprintf(stderr,"SX_POST checked r=%d rows=%d bytes=%zu\n",mi,rows,len*5);
++        }
++        return true;
++    }
++
+     graphs::Dyn dyn;   // (MAYA_DS4_GRAPHS: the collective's sequence and its slot)
+     if (a.nm == 2 && a.ar2 > 0 && a.pflags != nullptr && hp.res != nullptr && hp.out != nullptr && hp.dim > 0 &&
+         hp.dim % 4 == 0 && hp.hc >= 1 && hp.hc <= 8 && n % hp.dim == 0) {
+@@ -9141,10 +9318,38 @@
+     xp.src[0] = x;
+     xp.dst[0] = a.data + ((size_t) mi * a.slots + slot) * a.stride;
+     xp.bytes[0] = (size_t) n * 4;
++    iq3_stage("sum-copy",mi,seq,n);
++    const auto sx_start=SxWall::now();
+     xfer_put(xp, a.flags + ((size_t) mi * a.slots + slot) * 32, seq, cnt, s);
++    const auto sx_sent=SxWall::now();
++    iq3_stage("sum-published",mi,seq,n);
++
++    const bool via_cpu = host_xfer() && a.nm == 2;
++    if (via_cpu) {
++        const int peer=1-mi;
++        if (a.slots < 2 || mi<0 || mi>1) {
++            std::fprintf(stderr, "IQ3: invalid TP rank or slots\n");
++            std::abort();
++        }
++        const unsigned* gate=a.flags+((size_t)peer*a.slots+slot)*32;
++        host_wait(gate,seq);
++        std::atomic_thread_fence(std::memory_order_seq_cst);
++        if (*(volatile const unsigned*)gate != seq) {
++            std::fprintf(stderr, "IQ3: TP slot changed before sum\n");
++            std::abort();
++        }
++        static thread_local bool shown=false;
++        if (!shown) {
++            std::fprintf(stderr,"IQ3 SYCL host sum rank %d, slots %d, floats %d\n",mi,a.slots,n);
++            shown=true;
++        }
++    }
++    const auto sx_ready=SxWall::now();
+     const int n4 = n / 4;
+     const int blocks = std::max(1, std::min(64, cdiv(n4, kThreads)));
+-    MAYA_LAUNCH(blocks, kThreads, s, ar_sum_kernel)( x, n4, a.data, a.stride, a.flags, a.nm, mi, slot, a.slots, seq);
++    MAYA_LAUNCH(blocks, kThreads, s, ar_sum_kernel)( x, n4, a.data, a.stride, (via_cpu ? nullptr : a.flags), a.nm, mi, slot, a.slots, seq);
++    iq3_stage("sum-queued",mi,seq,n);
++    if (via_cpu && SxWall::enabled()) sx_wall(mi).finish(mi,n,false,sx_start,sx_sent,sx_ready);
+ }
+ 
+ #if defined(MAYA_USE_HIP) || defined(DS4_CUDA_PEER_AR)

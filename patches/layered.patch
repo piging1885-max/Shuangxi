@@ -1,0 +1,345 @@
+--- a/src/ds4/ds4_model.cu
++++ b/src/ds4/ds4_model.cu
+@@ -1,3 +1,94 @@
++// Shuangxi. Policy for ranking experts already eligible for a helper GPU.
++// No tensor access. The engine still owns allocation, routing and validation.
++
++
++#include <algorithm>
++#include <cmath>
++#include <cstddef>
++#include <queue>
++#include <vector>
++
++namespace shuangxi {
++enum class policy { upstream, bytes, residual };
++
++// Rank candidates by decreasing marginal benefit. p is the normalized share
++// of an expert in one layer. r is that layer's remaining CPU share. The
++// objective for residual mode is a surrogate, not a measured latency model.
++// Gain = F(r) - F(r-p), with F(r)=(r+r*r)/2. Taking a second expert from a
++// layer therefore has diminishing returns. Use a square root size penalty:
++// larger tensors both use more space and may cost more if left on CPU.
++inline double benefit(double p, double r, std::size_t bytes, policy mode) {
++    if (mode == policy::upstream) return p;
++    const double gain = mode == policy::bytes ? p :
++        p * (0.5 + std::max(p, r) - 0.5 * p);
++    return gain / std::sqrt(static_cast<double>(bytes));
++}
++
++struct choice {
++    double gain;
++    std::size_t ordinal;
++    bool operator<(const choice& o) const noexcept {
++        return gain == o.gain ? ordinal > o.ordinal : gain < o.gain;
++    }
++};
++
++// Candidates must be in the original stable popularity order, with one
++// record per eligible expert. The same layer must have a single byte size.
++// Items with a tied score retain their original order. Invalid input causes
++// an unchanged fallback. Never apply to the draft-priority pool.
++template<class Candidate, class Bytes>
++bool rank_helpers(std::vector<Candidate>& input, std::size_t layers,
++                  Bytes bytes_of, policy mode) {
++    if (mode == policy::upstream) return true;
++    if ((mode != policy::bytes && mode != policy::residual) ||
++        layers == 0 || layers > 4096) return false;
++    struct bucket {
++        std::size_t bytes = 0, next = 0;
++        double remaining = 0;
++        std::vector<std::size_t> idx;
++    };
++    std::vector<bucket> pool(layers);
++    for (std::size_t i = 0; i < input.size(); ++i) {
++        const auto& c = input[i];
++        if (c.layer < 0 || static_cast<std::size_t>(c.layer) >= layers ||
++            !std::isfinite(c.share) || c.share < 0.0 || c.share > 1.0)
++            return false;
++        auto& block = pool[c.layer];
++        if (block.idx.empty()) {
++            block.bytes = bytes_of(c.layer);
++            if (!block.bytes) return false;
++        } else if (input[block.idx.back()].share < c.share) {
++            return false;
++        }
++        block.remaining += c.share;
++        if (block.remaining > 1.000001) return false;
++        block.idx.push_back(i);
++    }
++    std::priority_queue<choice> heap;
++    const auto enqueue = [&](const bucket& b) {
++        if (b.next == b.idx.size()) return;
++        const std::size_t i = b.idx[b.next];
++        heap.push({benefit(input[i].share,b.remaining,b.bytes,mode),i});
++    };
++    for (const auto& b : pool) enqueue(b);
++    std::vector<Candidate> ordered;
++    ordered.reserve(input.size());
++    while (!heap.empty()) {
++        const auto i = heap.top().ordinal;
++        heap.pop();
++        const auto& c = input[i];
++        ordered.push_back(c);
++        auto& b = pool[c.layer];
++        b.remaining = std::max(0.0, b.remaining - c.share);
++        ++b.next;
++        enqueue(b);
++    }
++    if (ordered.size() != input.size()) return false;
++    input.swap(ordered);
++    return true;
++}
++} // namespace shuangxi
++
+ // src/ds4/ds4_model.cu - DeepSeek-V4.1-Flash on Maya (see ds4_model.hpp).
+ //
+ // The layer, for one token at position p (DeepSeek's inference/model.py, Block.forward with the lagged pre-mix):
+@@ -126,6 +217,11 @@
+ namespace kc = maya::kernels::cpu;
+ namespace gf = maya::kernels::glmf;
+ namespace gg = maya::ds4::gguf;
++
++namespace gguf {
++    void ws_moe_down_ready(const x3::MoeArgs&,const float*,const float*,float*,
++                           cudaStream_t,const unsigned*,unsigned);
++}
+ namespace fq = maya::ds4::fitq;
+ 
+ #define CK(call)                                                                            \
+@@ -11817,9 +11913,9 @@
+                     const uint32_t* p = prof.data() + (size_t) l.il * g.n_exp;
+                     double sum = 0;
+                     for (int e = 0; e < l.n_exp; ++e) sum += p[e];
+-                    std::vector<double>& s = sh[(size_t) l.il];
++                    std::vector<double>& s = sh[(size_t) l.il]; static constexpr double wsSlope[40]={1.2695,1.2687,0.9562,0.946,1.1175,0.8222,0.847,0.9412,0.8,0.9345,0.9397,0.8868,0.9377,1.0413,0.9574,1.0175,1.0568,1.0143,0.9664,1.0048,1.059,0.8834,0.8555,0.8556,0.8126,0.977,1.0059,1.1097,0.9393,0.983,1.0937,1.0361,1.019,1.1321,1.1413,0.8967,0.9638,0.981,1.2556,0.9236}; static const bool wsOn=[](){const char* q=std::getenv("WS_IQ3_BALANCE"); return q && std::atoi(q)==1;}(); const bool ws_use=wsOn && g.nl==40 && g.n_exp==384 && l.il>=0 && l.il<40; if(ws_use && l.il==0)std::fprintf(stderr,"IQ3 B60: balanced placement enabled\n");
+                     for (int e = 0; e < l.n_exp; ++e)
+-                        s.push_back(0.9 * (sum > 0 ? p[e] / sum : 1.0 / l.n_exp) + 0.1 / l.n_exp);
++                        s.push_back((ws_use?wsSlope[l.il]:1.0)*(0.9 * (sum > 0 ? p[e] / sum : 1.0 / l.n_exp) + 0.1 / l.n_exp));
+                     std::sort(s.begin(), s.end(), std::greater<double>());
+                     pq.push({s[0] / ucount(l), l.il});
+                 }
+@@ -21065,6 +21161,25 @@
+             if (da != db) return da;
+             return a.share > b.share;
+         });
++
++        // Shuangxi only rearranges the helper candidate list after main-card
++        // placement. Leave the engine's byte accounting and fallback intact.
++        bool sx_on = false;
++        const char* sx_name = std::getenv("SHUANGXI_PLACEMENT");
++        if (sx_name && *sx_name && std::strcmp(sx_name, "off") != 0) {
++            const bool cost = std::strcmp(sx_name, "bytes") == 0;
++            const bool level = std::strcmp(sx_name, "residual") == 0;
++            if (!cost && !level) {
++                err = "SHUANGXI_PLACEMENT requires off, bytes or residual";
++                return false;
++            }
++            if (pk.gguf && g.n_exp == 384 && !helper_draft && !c.empty()) {
++                sx_on = shuangxi::rank_helpers(c, L.size(), [&](int i) {
++                    return align256(L[(size_t) i].blob);
++                }, cost ? shuangxi::policy::bytes : shuangxi::policy::residual);
++            }
++            if (!sx_on) std::fprintf(stderr,"Shuangxi: upstream placement retained\n");
++        }
+         if (helper_cap_auto && hp_want && chunk > 0) {
+             // Now that the lead chunks have been sized, include one in-flight stage per
+             // lead. Both mapped buffers and device buffers consume an APU's shared RAM.
+@@ -21104,6 +21219,29 @@
+             took += x.share;
+         }
+         // Group static helper experts by (layer, expert) so each layer's pool slice is contiguous (stride align256(blob)).
++
++        if (sx_on) {
++            std::vector<double> tail(L.size());
++            std::vector<int> count(L.size());
++            for (const auto& x : c) tail[(size_t)x.layer] += x.share;
++            for (const auto* x : chosen) {
++                tail[(size_t)x->layer] -= x->share;
++                ++count[(size_t)x->layer];
++            }
++            int active = 0, most = 0, least = 384;
++            double peak = 0, sq = 0;
++            for (size_t i=0; i<tail.size(); ++i) {
++                if (count[i] || tail[i]>0) {
++                    ++active;
++                    most=std::max(most,count[i]);
++                    least=std::min(least,count[i]);
++                    peak=std::max(peak,tail[i]);
++                    sq+=tail[i]*tail[i];
++                }
++            }
++            std::fprintf(stderr,"Shuangxi: %s layers=%d experts=%zu bytes=%zu min=%d max=%d profile_covered=%.6f tail_max=%.6f tail_sq=%.6f\n",
++                         sx_name,active,chosen.size(),(size_t)helper_used,least,most,took,peak,sq);
++        }
+         std::sort(chosen.begin(), chosen.end(), [](const Cand* a, const Cand* b) {
+             return a->layer != b->layer ? a->layer < b->layer : a->e < b->e;
+         });
+@@ -21540,7 +21678,7 @@
+         hq_cv.notify_one();
+     }
+     void helper_loop() {
+-        for (;;) {
++ const bool sync_host = std::getenv("WS_IQ3_HSYNC")!=nullptr; const bool log_h = std::getenv("WS_IQ3_HLOG")!=nullptr;          for (;;) {
+             HelperJob j;
+             {
+                 std::unique_lock<std::mutex> lk(hq_mu);
+@@ -21551,7 +21689,7 @@
+             }
+             if (helper_dead.load(std::memory_order_relaxed)) continue;
+             if (j.tables) helper_tables();
+-            else helper_enqueue(L[(size_t) j.il], (int) (j.seq % kRing), j.seq, j.T);
++ else { const int b = (int)(j.seq % kRing); const volatile unsigned* ready = &reqs[b].seq; if (log_h && j.seq<=5) std::fprintf(stderr,"iq3 helper pop %u layer %d input %u rows %d host %d\n", j.seq,j.il,*ready,j.T,int(sync_host)); if (sync_host) { const double begin=now_ms(); unsigned it=0; while ((int)(*ready-j.seq)<0 && !helper_dead.load(std::memory_order_relaxed)) { if ((++it&1023)==0) { if (now_ms()-begin>kHelperWaitMs) break; std::this_thread::yield(); } cpu_relax(); } std::atomic_thread_fence(std::memory_order_acquire); if (helper_dead.load(std::memory_order_relaxed)) continue; if (*ready!=j.seq) { std::fprintf(stderr,"iq3 helper stale request %u vs %u, use CPU\n",j.seq,*ready); helper_dead.store(true); continue; } } helper_enqueue(L[(size_t) j.il],b,j.seq,j.T); if (log_h && j.seq<=5) std::fprintf(stderr,"iq3 helper sent %u ack %u answer %u\n",j.seq, *(volatile unsigned*)(helper_flags+b),*(volatile unsigned*)(helper_flags+b+kRing)); } 
+         }
+     }
+ 
+@@ -21645,7 +21783,7 @@
+             if (rh_serve) rh_mark(1);
+             if (ok && rh_dout != nullptr)   // (MAYA_MIXED_HELPER hot: the sums out by DMA, then the flag)
+                 ok = cudaMemcpyAsync(rh_hres + (size_t) slot * kWin * D, rh_dout, (size_t) T * D * 4, cudaMemcpyDeviceToHost, helper_st) == cudaSuccess;
+-            if (ok) signal_seq(helper_flags + kRing + slot, sq, helper_st);
++ if (ok) signal_seq(helper_flags + kRing + slot, sq, helper_st); static const bool hs = std::getenv("WS_IQ3_HSYNC")!=nullptr; if (ok && hs) ok = cudaStreamSynchronize(helper_st)==cudaSuccess; 
+             ok = ok && cudaGetLastError() == cudaSuccess;
+         }
+         cudaSetDevice(cur);
+@@ -21679,7 +21817,7 @@
+         }
+         std::atomic_thread_fence(std::memory_order_acquire);
+         st.helper_ms += now_ms() - t0;
+-        if (!ok && !helper_dead.exchange(true))
++ static const bool log_handoff=std::getenv("WS_IQ3_HLOG")!=nullptr; if (log_handoff && (!ok || seq<=5 || (seq%4096==0 && seq<65536u))) std::fprintf(stderr,"iq3 helper complete %u picks %zu input %u ack %u answer %u ok %d ms %.4f\n", seq,hp.size(),*(volatile const unsigned*)&r.seq, *(volatile unsigned*)(helper_flags+slot), *(volatile unsigned*)(helper_flags+kRing+slot),int(ok),now_ms()-t0);          if (!ok && !helper_dead.exchange(true))
+             std::fprintf(stderr, "ds4: helper CUDA%d: no answer to request %u in %.0f ms - the CPU lane takes its picks "
+                                  "from now on\n", helper_id, seq, now_ms() - t0);
+         if (!ok) st.helper_dead = 1;
+@@ -35974,7 +36112,19 @@
+                 // Overlap moe_down with CPU MoE on T == 1: run moe_down before wait_seq_add (exact same F32 order).
+                 const bool t1_ol = t1_ol_on && !mx && !fq_m && lead && !zc_nowait && !rhd && !late && !rh_mir() &&
+                                    lane_picks == nullptr && !lane_m;
+-                if (t1_ol) {
++
++                static const bool ws_t1 = [] {
++                    const char* v=std::getenv("WS_IQ3_T1");
++                    return v && std::atoi(v)==1;
++                }();
++                if (ws_t1 && t1_ol_on && mx && !fq_m && nm==1 && lead && !zc_nowait &&
++                    !rhd && !late && !rh_mir() && lane_picks==nullptr && !lane_m && sq!=0) {
++                    static std::atomic<bool> once_t1{false};
++                    if (!once_t1.exchange(true))
++                        std::fprintf(stderr,"IQ3 B60: T1 late wait active at layer %d\n",l.il);
++                    prof_mark(d,4);
++                    gg::ws_moe_down_ready(ma,d.xg,d.sh_out,d.moe_out,s,&resps[slot].seq,sq);
++                } else if (t1_ol) {
+                     x3::MoeArgs md = ma;
+                     md.cpu_part = nullptr;
+                     md.cpu_flag = nullptr;
+--- a/src/kernels/cpu/iq_avx2.cpp
++++ b/src/kernels/cpu/iq_avx2.cpp
+@@ -1,3 +1,4 @@
++#include <cstdio>
+ // src/kernels/cpu/iq_avx2.cpp - the i-quant expert rows in 256-bit lanes, several tokens at once.
+ //
+ // The AVX-512 kernels' (iq_avx512.cpp) multi-token scheme on the CPUs without AVX-512 (AMD Zen 2/3, Intel
+@@ -613,6 +614,82 @@
+     }
+ }
+ 
++// Optional experiment for Maya's Q3_K x Q8_K dot. Include inside the
++// iq_avx2.cpp anonymous namespace after the original Q3_K dot. Only
++// dispatch on a CPU with AVX-512F/BW/DQ/VNNI. Do not assume AVX2 implies it.
++// The top bit of each code has inverted polarity. Keep eight original
++// accumulation lanes per block and the original per-block float recurrence.
++template<int NT>
++__attribute__((target("avx512f,avx512bw,avx512dq,avx512vnni")))
++inline void ws_q3_vnni(const uint8_t* row, int nb,
++                       const block_q8_K* const* act, float* result) {
++    static_assert(NT>=1 && NT<=8);
++    __m256 sum[NT];
++    for(auto& x:sum)x=_mm256_setzero_ps();
++    const __m512i which=_mm512_set_epi64(0x0003000300030003LL,0x0003000300030003LL,
++                                          0x0002000200020002LL,0x0002000200020002LL,
++                                          0x0001000100010001LL,0x0001000100010001LL,0,0);
++    const __m512i half=_mm512_maskz_set1_epi16(0xffff0000u,2);
++    for(int i=0;i<nb;++i){
++        const uint8_t* p=row+110*i;
++        if(i+2<nb)_mm_prefetch(reinterpret_cast<const char*>(p+220),_MM_HINT_T0);
++        // Four banks with four 6-bit scales each. The last four bytes
++        // of the scale field hold bits 4 and 5 of each bank.
++        const __m128i raw=_mm_loadu_si128(reinterpret_cast<const __m128i*>(p+94));
++        const __m128i low=_mm_srli_si128(raw,2);
++        const __m128i hi=_mm_shuffle_epi32(low,0xaa);
++        const __m128i nibbles=_mm_and_si128(_mm_unpacklo_epi64(low,_mm_srli_epi16(low,4)),
++                                            _mm_set1_epi8(15));
++        const __m128i upper=_mm_and_si128(_mm_srlv_epi32(hi,_mm_setr_epi32(0,2,4,6)),
++                                          _mm_set1_epi8(3));
++        const __m128i signed6=_mm_sub_epi8(_mm_or_si128(nibbles,_mm_slli_epi16(upper,4)),
++                                           _mm_set1_epi8(32));
++        const __m512i scales=_mm512_castsi256_si512(_mm256_cvtepi8_epi16(signed6));
++        const __m512i h=_mm512_broadcast_i64x4(_mm256_loadu_si256(
++                                        reinterpret_cast<const __m256i*>(p)));
++        __m512i ints[NT];
++        for(auto& x:ints)x=_mm512_setzero_si512();
++        #pragma unroll
++        for(int j=0;j<4;++j){
++            const __m512i b=_mm512_broadcast_i64x4(_mm256_loadu_si256(
++                             reinterpret_cast<const __m256i*>(p+32+32*(j/2))));
++            const __m512i shift=_mm512_add_epi16(half,_mm512_set1_epi16(4*(j&1)));
++            const __m512i lo=_mm512_and_si512(_mm512_srlv_epi16(b,shift),_mm512_set1_epi8(3));
++            const __m512i mask=_mm512_mask_set1_epi8(_mm512_set1_epi8(1<<(2*j)),
++                                         0xffffffff00000000ULL,2<<(2*j));
++            const __m512i neg=_mm512_maskz_set1_epi8(_mm512_testn_epi8_mask(h,mask),4);
++            const __m512i sc=_mm512_permutexvar_epi16(
++                            _mm512_add_epi16(which,_mm512_set1_epi16(4*j)),scales);
++            for(int t=0;t<NT;++t){
++                const __m512i q=_mm512_loadu_si512(act[t][i].qs+64*j);
++                const __m512i pairs=_mm512_sub_epi16(_mm512_maddubs_epi16(lo,q),
++                                                      _mm512_maddubs_epi16(neg,q));
++                ints[t]=_mm512_dpwssd_epi32(ints[t],pairs,sc);
++            }
++        }
++        const float w=h2f(u16(p+108));
++        for(int t=0;t<NT;++t){
++            const __m256i v=_mm256_add_epi32(_mm512_castsi512_si256(ints[t]),
++                                              _mm512_extracti64x4_epi64(ints[t],1));
++            sum[t]=_mm256_fmadd_ps(_mm256_set1_ps(w*act[t][i].d),
++                                   _mm256_cvtepi32_ps(v),sum[t]);
++        }
++    }
++    for(int t=0;t<NT;++t)result[t]=hsum_ggml(sum[t]);
++}
++
++static inline int sx_vnni_min_rows() {
++    static const int threshold=[]() -> int {
++        const char* env=std::getenv("SHUANGXI_Q3_MIN");
++        if(!env || (*env!='2' && *env!='3' && *env!='4') || env[1]!='\0') return 9;
++        if(!__builtin_cpu_supports("avx512f") || !__builtin_cpu_supports("avx512bw") ||
++           !__builtin_cpu_supports("avx512dq") || !__builtin_cpu_supports("avx512vnni")) return 9;
++        std::fprintf(stderr,"Shuangxi: Q3_K VNNI available for %c..8 columns\n",*env);
++        return *env-'0';
++    }();
++    return threshold;
++}
++
+ template <int TY, int NT>
+ inline void row_dot_any(const uint8_t* row, int nblocks, const block_q8_K* const* y, float* res, bool pd) {
+     if constexpr (TY == 29) {   // (pd: iq1m_pdep(), read once a loop by the caller - review r2 S3)
+@@ -646,6 +723,20 @@
+     for (int t = 0; t < NT; ++t) y[t] = (const block_q8_K*) act[t];
+     float res[NT];
+     const bool pd = TY == 29 && iq1m_pdep();
++
++    if constexpr (TY==11 && NT>=2 && NT<=8) {
++        if (NT>=sx_vnni_min_rows()) {
++            static std::atomic<unsigned> chunks{0};
++            if (chunks.load(std::memory_order_relaxed)<1024u &&
++                chunks.fetch_add(1,std::memory_order_relaxed)==1023u)
++                std::fprintf(stderr,"Shuangxi: 1024 Q3_K VNNI chunks width %d\n",NT);
++            for (int r=r0; r<r1; ++r) {
++                ws_q3_vnni<NT>(w+(size_t)r*row_bytes,n/QK_K,y,res);
++                for (int t=0;t<NT;++t) out[t][r]=res[t];
++            }
++            return;
++        }
++    }
+     for (int r = r0; r < r1; ++r) {
+         row_dot_any<TY, NT>(w + (size_t) r * row_bytes, n / QK_K, y, res, pd);
+         for (int t = 0; t < NT; ++t) out[t][r] = res[t];

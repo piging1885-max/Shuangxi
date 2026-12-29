@@ -1,0 +1,60 @@
+# 第三方授權聲明
+
+雙溪以 [Project Maya](https://github.com/mw00/project-maya/tree/a47693dba72018486d0ead05cc4243b8ca73ea85) 的 DeepSeek 推論實作為基礎。以下按該版本保留相關原始聲明。雙溪新增程式的授權見 [LICENSE](LICENSE)。
+
+## Project Maya 與 Strata
+
+Maya 的 DeepSeek 引擎、共用程式碼和 Intel 原始碼轉換工具適用[根目錄授權](https://github.com/mw00/project-maya/blob/a47693dba72018486d0ead05cc4243b8ca73ea85/LICENSE)。另有[逐項授權清單](https://github.com/mw00/project-maya/blob/a47693dba72018486d0ead05cc4243b8ca73ea85/LICENSES.md)。
+
+```text
+MIT License
+
+Copyright (c) 2026 Peasant Smith and the Project Maya contributors
+Copyright (c) 2026 Niko1221 and the Strata contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## ggml 與 llama.cpp
+
+Maya 的 IQ 量化、GGUF 與 CPU 運算路徑引用了 ggml 量化格式及 llama.cpp 實作。以下採用該版本隨附的 [ggml 授權](https://github.com/mw00/project-maya/blob/a47693dba72018486d0ead05cc4243b8ca73ea85/third_party/ggml/LICENSE)。
+
+```text
+MIT License
+
+Copyright (c) 2023-2026 The ggml authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

@@ -1,0 +1,16 @@
+series,turn,input_tokens,reused_tokens,output_tokens,first_s,wall_s,body_s,check
+parallel-32k,1,32809,0,137,155.210,162.628,,pass
+parallel-32k,2,32854,32808,43,1.788,3.928,,pass
+parallel-32k,3,32927,32853,1076,2.867,53.982,,pass
+parallel-32k,4,33068,32926,195,5.470,16.360,,pass
+layered-32k,1,32809,0,137,102.821,112.571,,pass
+layered-32k,2,32854,32808,43,2.723,5.322,,pass
+layered-32k,3,32927,32853,640,3.576,45.692,,pass
+layered-32k,4,33068,32926,169,6.283,18.712,,pass
+baseline-zh,1,87,0,5624,7.988,516.899,459.277,ungraded
+parallel-zh,1,87,0,5113,3.525,304.355,274.223,ungraded
+layered-1m,1,1024893,0,138,2029.462,2040.613,,pass
+layered-1m,2,1024938,1024892,48,3.000,6.432,,pass
+layered-1m,3,1025020,1024937,3639,4.031,271.451,,fail
+layered-1m,4,1025161,1025019,171,6.751,20.327,,pass
+layered-1m,5,1025327,1025160,4701,7.888,360.295,,pass

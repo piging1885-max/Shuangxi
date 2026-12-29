@@ -1,0 +1,561 @@
+--- a/src/ds4/ds4_model.cu
++++ b/src/ds4/ds4_model.cu
+@@ -18,6 +18,7 @@
+ #include "ds4_cpu_exl3.hpp"
+ #include "ds4_cpu_prefill_state.hpp"
+ #include "ds4_ablate.hpp"
++#include "ws_ds41_lora.hpp"
+ #include "ds4_fly.hpp"
+ #include "ds4_pdl.cuh"   // (MAYA_DS4_GRAPHS: the launch hooks the window's graphs journal through)
+ #include "../core/ablate_capture.hpp"   // (MAYA_ABLATE_CAPTURE: the direction fitting's read-out)
+@@ -1206,6 +1207,7 @@
+ constexpr int kSnapN = 8;
+ 
+ struct Layer {
++    wsr2::DevicePair ws_wo, ws_sh;
+     int il = 0, dev = 0, ratio = 0;
+     // its group (tensor parallel: nm members, each a copy of the device state in mates, member mi's share of the
+     // heads, of wo_a's groups, of wo_b's rows and of the FFNs: gate / up columns, down rows; its part of an expert
+@@ -1647,6 +1649,7 @@
+ }  // namespace
+ 
+ struct Model::Impl {
++    wsr2::Adapter r2;
+     Options o;
+ #if defined(MAYA_USE_HIP) || defined(DS4_CUDA_PEER_AR)
+     std::atomic<bool> peer_ar_failed{false}; // sticky across reset: reload after a transport failure
+@@ -5663,6 +5666,14 @@
+         }
+         late_read();   // (#1026: what this PC's start and requests took after the plan before - kept free beside it)
+         // abliteration: the direction read once, a copy on every device (projected out at each hc_post: ablate())
++        if (const char* adapter = std::getenv("LOCAL_1214_LORA")) {
++            if (!o.ablate.empty() || o.vision_only || g.nl != 40 || g.dim != 5120 || g.ff != 2304) {
++                err = "rank-2 is for 1214 only and mutually exclusive with a separate control vector";
++                return false;
++            }
++            if (!r2.load(adapter, err)) return false;
++            std::fprintf(stderr, "local1214: validated 160 FP32 matrices, rank=2 alpha=2, 40 layers\n");
++        }
+         if (!o.ablate.empty() && !o.vision_only) {
+             abl_scale = o.ablate_scale;
+             if (!ablate::load_direction(o.ablate, o.ablate_layer, g.nl, abl_scale, abl_dir, abl_what, err)) return false;
+@@ -10784,6 +10795,28 @@
+                       mat(d, P + "ffn.shared_experts.w2", l.s2, err, &sp, mi, nm, false, l.tp_rot, sr0, l.ffn) &&
+                       mat(d, P + "ffn.shared_experts.w3", l.s3, err, &sp, mi, nm, true, l.tp_rot, sr0, l.ffn);
+             if (!ok) return false;
++            if (r2.active && !l.mtp) {
++                if (l.il < 0 || l.il >= 40 || P != "layers." + std::to_string(l.il) + ".") {
++                    err = "unexpected adapter layer mapping: " + P;
++                    return false;
++                }
++                auto prepare = [&](wsr2::DevicePair& pair, const wsr2::HostPair& host, int offset,
++                                   int width, int out) -> bool {
++                    if (out != 5120 || width <= 0 || offset < 0 || offset > host.width - width) {
++                        err = "incompatible adapter matrix shape: " + P;
++                        return false;
++                    }
++                    auto data = host.part(offset, width);
++                    if (!dalloc(d, pair.ab, data.size(), err, &sp)) return false;
++                    pair.width = width;
++                    CK(cudaMemcpy(pair.ab, data.data(), data.size()*sizeof(float), cudaMemcpyHostToDevice));
++                    return true;
++                };
++                if (l.ahn > 0 && !prepare(l.ws_wo, r2.wo[l.il], ha*l.wo_b.k, l.wo_b.k, l.wo_b.n)) return false;
++                if (!prepare(l.ws_sh, r2.sh[l.il], sr0 >= 0 ? sr0 : mi*l.s2.k, l.s2.k, l.s2.n)) return false;
++                std::fprintf(stderr, "local1214: L%d GPU%d attention=%d shared=%d\n",
++                             l.il, di, l.ws_wo.width, l.ws_sh.width);
++            }
+             // (decode's shared expert runs with the routed experts' FF as its rows' stride: the same width a member)
+             if (nm > 1 && tp_uneven && (l.s1.n != l.ffn || l.s3.n != l.ffn || l.s2.k != l.ffn)) {
+                 err = "layer " + std::to_string(l.il) + ": the shared expert's part (" + std::to_string(l.s1.n) +
+@@ -24029,7 +24062,9 @@
+         } else
+             swiglu(d.sg, d.su, T * FF, g.lim, d.sh, d.st);
+         x3::MvJob j = job(l.s2, d.sh, d.sh_out, T, FF, g.dim);
+-        return mv_n(d, &j, 1, err, q8 ? &pq : nullptr);
++        if (!mv_n(d, &j, 1, err, q8 ? &pq : nullptr)) return false;
++        if (l.ws_sh.ab) wsr2::apply(maya::sycl_compat::queue_of(d.st),l.ws_sh,d.sh,FF,d.sh_out,T);
++        return true;
+     }
+     // (DS4_HC_FUSE) hc_split_pre_norm's arguments for layer l's attention (ffn false) or FFN: its split weights and
+     // norm, the model's constants, these buffers (a decoded token's)
+@@ -26936,7 +26971,7 @@
+             const char* e = std::getenv("DS4_ATTN_W_CACHE");
+             return e == nullptr || std::atoi(e) != 0;
+         }();
+-        static const bool attn_f16_out = [] {
++        const bool attn_f16_out = !r2.active && [] {
+             const char* e = std::getenv("DS4_ATTN_F16_OUT");
+             return e == nullptr || std::atoi(e) != 0;
+         }();
+@@ -27291,6 +27326,7 @@
+                     if (!gemm(d, c, l.wo_b, c.oa16, OG * g.o_lora, na_i, c.acc + (size_t) step_a_a0 * D, D, 0.0f, err))
+                         return false;
+                 }
++                if (l.ws_wo.ab) wsr2::apply(maya::sycl_compat::queue_of(d.st),l.ws_wo,c.oa16,OG*g.o_lora,c.acc + (size_t)step_a_a0*D,na_i);
+                 step_a_a0 += na_i;
+             }
+             // Previous layer's MoE Slab 1 AR has finished behind Step A above -> sync and launch Step A Attn AR(s)!
+@@ -27725,6 +27761,7 @@
+                 } else {
+                     if (!gemm(d, c, l.wo_b, c.oa16, OG * g.o_lora, na, c.acc + (size_t) a0 * D, D, 0.0f, err)) return false;
+                 }
++                if (l.ws_wo.ab) wsr2::apply(maya::sycl_compat::queue_of(d.st),l.ws_wo,c.oa16,OG*g.o_lora,c.acc + (size_t)a0*D,na);
+                 if (!wob_f16_direct) attn_all_wob_f16 = false;
+                 prof_mark(d, 1, true);
+                 if (slab_ar) {
+@@ -28001,6 +28038,7 @@
+             } else {
+                 if (!gemm(d, c, l.s2, c.sh16, FF, t0_n, c.acc, D, 0.0f, err)) return false;
+             }
++            if (l.ws_sh.ab) wsr2::apply(maya::sycl_compat::queue_of(d.st),l.ws_sh,c.sh16,FF,c.acc,t0_n);
+             // Wait for remaining Attention Slabs 2..N-1 AR to finish on c.ar_s, then process tail [t0_n, T)!
+             CK(cudaStreamWaitEvent(s, c.ar_done, 0));
+             c.h_inv_valid = (h_inv_buf != nullptr && H == 4);
+@@ -28081,6 +28119,7 @@
+                 if (!gemm(d, c, l.s2, c.sh16 + (size_t) t0_n * FF, FF, t1_n, c.acc + (size_t) t0_n * D, D, 0.0f, err))
+                     return false;
+             }
++            if (l.ws_sh.ab) wsr2::apply(maya::sycl_compat::queue_of(d.st),l.ws_sh,c.sh16 + (size_t)t0_n*FF,FF,c.acc + (size_t)t0_n*D,t1_n);
+             prof_mark(d, 2, true);
+         } else {
+         if (slab_ar) {   // (the residual and the MoE after every slab's sum)
+@@ -28257,6 +28296,7 @@
+             x3::rows_f16(c.sg, FF, nullptr, T, FF, c.sh16, s);
+         }
+         if (!gemm(d, c, l.s2, c.sh16, FF, T, c.acc, D, 0.0f, err)) return false;
++        if (l.ws_sh.ab) wsr2::apply(maya::sycl_compat::queue_of(d.st),l.ws_sh,c.sh16,FF,c.acc,T);
+         if (xsum) CK(cudaMemsetAsync(c.acc64, 0, (size_t) T * D * sizeof(long long), s));
+         prof_mark(d, 2, true);
+         if (side) {
+@@ -35717,6 +35757,7 @@
+                 j[gi] = job(l.wo_a[gi], d.o + (size_t) gi * per, d.oa + (size_t) gi * g.o_lora, T, HQ, (size_t) OG * g.o_lora);
+             if (!mv_n(d, j, OG, err)) return false;
+             if (!mv(d, {job(l.wo_b, d.oa, d.ao, T, (size_t) OG * g.o_lora, D)}, err)) return false;
++            if (l.ws_wo.ab) wsr2::apply(maya::sycl_compat::queue_of(d.st),l.ws_wo,d.oa,OG*g.o_lora,d.ao,T);
+         } else CK(cudaMemsetAsync(d.ao, 0, (size_t) T * D * sizeof(*d.ao), s));   // (no heads: nothing to add)
+         bool ap = false;   // (DS4_AR_POST: hc_post done in the all-reduce)
+         if (nm > 1) {
+--- a/src/ds4/ds4_kernels.cu
++++ b/src/ds4/ds4_kernels.cu
+@@ -42,6 +42,7 @@
+ #include <unistd.h>
+ #endif
+ 
++#include "ws_index_multi.hpp"
+ namespace maya::ds4 {
+ 
+ // ---------------------------------------------------------------- MAYA_DS4_GRAPHS: the launch journal
+@@ -7905,6 +7906,43 @@
+     // HIP: on by default on gfx11 (RDNA 3; gfx12 / RDNA 4 opt-in with DS4_INDEX_TC_GFX12=1; other archs keep the CUDA
+     // cores' kernel), DS4_INDEX_TC=0 turns it off.
+     // CUDA: explicit opt-in via DS4_INDEX_TC=1 (compute capability 8.0+) or DS4_INDEX_SM120A=1 (sm_120a).
++
++    // 1214 uses the FP4 query finish and the FP4p index cache. The
++    // reference pass (tc=false) must never be redirected to the candidate.
++    static_assert(kWin == 16 && kv_row_bytes(kKvFp4p,128) == 80);
++    static const int ws_mode = [] {
++        const char *v = std::getenv("WS_1214_XMX_INDEX");
++        return v && v[0] && !v[1] && v[0] >= '1' && v[0] <= '3' ? v[0]-'0' : 0;
++    }();
++    if (ws_mode && tc && heads==32 && hd==128 && kfmt==kKvFp4p && T>0 &&
++        n>=32768 && cand==nullptr && !lim.tree_on &&
++        ((lim.gen==0 && T<=kWin && (ws_mode&2)) ||
++         ((lim.gen==1 || lim.gen==2) && lim.R>0 && (ws_mode&1)))) {
++        wsindex::Lengths sizes;
++        if (lim.gen) {
++            sizes.ratio=lim.R;
++            sizes.prefix=lim.p0;
++        } else {
++            for (int t=0; t<T; ++t) sizes.count[t]=lim.n[t];
++        }
++        static std::atomic<bool> prefill{false}, decode{false};
++        if (!(lim.gen ? prefill : decode).exchange(true))
++            std::fprintf(stderr,"local1214: Intel XMX index candidate %s (%d x %d)\n",
++                         lim.gen ? "prefill" : "decode", T, n);
++
++        static std::atomic<bool> pk_pre{false}, pk_dec{false};
++        if (wsindex::multi::can_pack(::maya::sycl_compat::queue_of(s), out, T, n, out_stride)
++            && !(lim.gen ? pk_pre : pk_dec).exchange(true))
++            std::fprintf(stderr, "local1214: Intel XMX index packed %s (%d x %d)\n",
++                         lim.gen ? "prefill" : "decode", T, n);
++        static std::atomic<bool> stripes{false};
++        if (wsindex::multi::stripes_ok(::maya::sycl_compat::queue_of(s), out, T, n, sizes, out_stride)
++            && !stripes.exchange(true))
++            std::fprintf(stderr, "local1214: Intel XMX index bands prefill (%d x %d)\n", T, n);
++        wsindex::multi::submit_packed(::maya::sycl_compat::queue_of(s), q, w,
++                        static_cast<const uint8_t*>(k), T, n, sizes, out, out_stride);
++        return;
++    }
+     const int tc_env = index_tc_env_val();
+     const bool tc_ok = index_tc_want();
+     const int min_n = index_tc_min_n();
+--- a/src/ds4/ds4_gguf.cu
++++ b/src/ds4/ds4_gguf.cu
+@@ -1,3 +1,4 @@
++#include <sycl/ext/oneapi/dot_product.hpp>
+ // src/ds4/ds4_gguf.cu - a GGUF's BF16 matrices and MXFP4 experts on the device (see ds4_gguf.cuh).
+ #include "ds4_gguf.cuh"
+ #include "maya/kernels/dp4a.hpp"
+@@ -709,6 +710,158 @@
+ #pragma unroll
+     for (int c = 0; c < NC; ++c)
+         if (c < b.ncol) {
++            const float v = warp_sum(acc[c]);
++            if (lane == 0) b.y[c * b.ycs + row] = b.alpha * v + (b.bias != nullptr ? b.bias[row] : 0.0f);
++        }
++}
++
++template <int NC>
++__global__ void __launch_bounds__(kThreads) q8_mv_exact(const BfJobs J) {
++    constexpr bool ST = true;
++    pdl_wait();
++    pdl_trigger();
++    MAYA_SHARED_AS_(auto& stage, uint32_t[kWarps][32 * kQ8Bytes / 4]);
++    const BfJob& b = J.j[blockIdx.y];
++    const int row = blockIdx.x * kWarps + (threadIdx.x >> 5), lane = threadIdx.x & 31;
++    if (row >= b.n) return;
++    const uint8_t* w = (const uint8_t*) b.w + (size_t) row * b.ld;
++    const int nb = b.k / 32;
++    float acc[NC];
++#pragma unroll
++    for (int c = 0; c < NC; ++c) acc[c] = 0.0f;
++    Fetch<kQ8Bytes> F;
++    if (ST) F.load(w, 0, min(32, nb));
++    for (int b0 = 0; b0 < nb; b0 += 32) {
++        const int nbk = min(32, nb - b0), kb = b0 + lane;
++        if (ST) {
++            F.store(stage[threadIdx.x >> 5]);
++            if (b0 + 32 < nb) F.load(w, b0 + 32, min(32, nb - b0 - 32));
++        }
++        if (lane >= nbk) continue;
++        int v[8];
++        const float dw = ST ? q8_words_s(stage[threadIdx.x >> 5], lane, v) : q8_words_g(w + (size_t) kb * kQ8Bytes, v);
++#pragma unroll
++        for (int c = 0; c < NC; ++c)
++             {
++                const int4* xp = (const int4*) (b.xq + (size_t) c * b.k + (size_t) kb * 32);
++                const int4 xa = xp[0], xb = xp[1];
++                int sum = sycl::ext::oneapi::dot_acc(v[0], xa.x, 0);
++                sum = sycl::ext::oneapi::dot_acc(v[1], xa.y, sum);
++                sum = sycl::ext::oneapi::dot_acc(v[2], xa.z, sum);
++                sum = sycl::ext::oneapi::dot_acc(v[3], xa.w, sum);
++                sum = sycl::ext::oneapi::dot_acc(v[4], xb.x, sum);
++                sum = sycl::ext::oneapi::dot_acc(v[5], xb.y, sum);
++                sum = sycl::ext::oneapi::dot_acc(v[6], xb.z, sum);
++                sum = sycl::ext::oneapi::dot_acc(v[7], xb.w, sum);
++                acc[c] = fmaf(dw * b.xd[(size_t) c * nb + kb], (float) sum, acc[c]);
++            }
++    }
++#pragma unroll
++    for (int c = 0; c < NC; ++c)
++         {
++            const float v = warp_sum(acc[c]);
++            if (lane == 0) b.y[c * b.ycs + row] = b.alpha * v + (b.bias != nullptr ? b.bias[row] : 0.0f);
++        }
++}
++
++// The caller guarantees an aligned base, 34 bytes per block and an even
++// number of blocks per row. The 9th word of an even block shares its upper
++// half with the next scale. The previous word of an odd block is in bounds.
++__device__ __forceinline__ float sx_words(const uint32_t* base,int block,int* v) {
++    const unsigned index=(unsigned(block)*17u)>>1;
++    const unsigned sel=(block&1)*16;
++    uint32_t a[9];
++#pragma unroll
++    for (int j=0;j<9;++j) a[j]=base[index+j];
++#pragma unroll
++    for (int j=0;j<8;++j)
++        v[j]=int((block&1) ? a[j+1] : ((a[j]>>16) | (a[j+1]<<16)));
++    return __half2float(__ushort_as_half(uint16_t(a[0]>>sel)));
++}
++template <int NC>
++__global__ void __launch_bounds__(kThreads) sx_staged(const BfJobs J) {
++    constexpr bool ST = true;
++    pdl_wait();
++    pdl_trigger();
++    MAYA_SHARED_AS_(auto& stage, uint32_t[kWarps][32 * kQ8Bytes / 4]);
++    const BfJob& b = J.j[blockIdx.y];
++    const int row = blockIdx.x * kWarps + (threadIdx.x >> 5), lane = threadIdx.x & 31;
++    if (row >= b.n) return;
++    const uint8_t* w = (const uint8_t*) b.w + (size_t) row * b.ld;
++    const int nb = b.k / 32;
++    float acc[NC];
++#pragma unroll
++    for (int c = 0; c < NC; ++c) acc[c] = 0.0f;
++    Fetch<kQ8Bytes> F;
++    if (ST) F.load(w, 0, min(32, nb));
++    for (int b0 = 0; b0 < nb; b0 += 32) {
++        const int nbk = min(32, nb - b0), kb = b0 + lane;
++        if (ST) {
++            F.store(stage[threadIdx.x >> 5]);
++            if (b0 + 32 < nb) F.load(w, b0 + 32, min(32, nb - b0 - 32));
++        }
++        if (lane >= nbk) continue;
++        int v[8];
++        const float dw = sx_words(stage[threadIdx.x >> 5], lane, v);
++#pragma unroll
++        for (int c = 0; c < NC; ++c)
++             {
++                const int4* xp = (const int4*) (b.xq + (size_t) c * b.k + (size_t) kb * 32);
++                const int4 xa = xp[0], xb = xp[1];
++                int sum = sycl::ext::oneapi::dot_acc(v[0], xa.x, 0);
++                sum = sycl::ext::oneapi::dot_acc(v[1], xa.y, sum);
++                sum = sycl::ext::oneapi::dot_acc(v[2], xa.z, sum);
++                sum = sycl::ext::oneapi::dot_acc(v[3], xa.w, sum);
++                sum = sycl::ext::oneapi::dot_acc(v[4], xb.x, sum);
++                sum = sycl::ext::oneapi::dot_acc(v[5], xb.y, sum);
++                sum = sycl::ext::oneapi::dot_acc(v[6], xb.z, sum);
++                sum = sycl::ext::oneapi::dot_acc(v[7], xb.w, sum);
++                acc[c] = fmaf(dw * b.xd[(size_t) c * nb + kb], (float) sum, acc[c]);
++            }
++    }
++#pragma unroll
++    for (int c = 0; c < NC; ++c)
++         {
++            const float v = warp_sum(acc[c]);
++            if (lane == 0) b.y[c * b.ycs + row] = b.alpha * v + (b.bias != nullptr ? b.bias[row] : 0.0f);
++        }
++}
++template <int NC>
++__global__ void __launch_bounds__(kThreads) sx_direct(const BfJobs J) {
++    pdl_wait();
++    pdl_trigger();
++    const BfJob& b = J.j[blockIdx.y];
++    const int row = blockIdx.x * kWarps + (threadIdx.x >> 5), lane = threadIdx.x & 31;
++    if (row >= b.n) return;
++    const uint8_t* w = (const uint8_t*) b.w + (size_t) row * b.ld;
++    const int nb = b.k / 32;
++    float acc[NC];
++#pragma unroll
++    for (int c = 0; c < NC; ++c) acc[c] = 0.0f;
++    for (int b0 = 0; b0 < nb; b0 += 32) {
++        const int nbk = min(32, nb - b0), kb = b0 + lane;
++        if (lane >= nbk) continue;
++        int v[8];
++        const float dw = sx_words((const uint32_t*) w, kb, v);
++#pragma unroll
++        for (int c = 0; c < NC; ++c)
++             {
++                const int4* xp = (const int4*) (b.xq + (size_t) c * b.k + (size_t) kb * 32);
++                const int4 xa = xp[0], xb = xp[1];
++                int sum = sycl::ext::oneapi::dot_acc(v[0], xa.x, 0);
++                sum = sycl::ext::oneapi::dot_acc(v[1], xa.y, sum);
++                sum = sycl::ext::oneapi::dot_acc(v[2], xa.z, sum);
++                sum = sycl::ext::oneapi::dot_acc(v[3], xa.w, sum);
++                sum = sycl::ext::oneapi::dot_acc(v[4], xb.x, sum);
++                sum = sycl::ext::oneapi::dot_acc(v[5], xb.y, sum);
++                sum = sycl::ext::oneapi::dot_acc(v[6], xb.z, sum);
++                sum = sycl::ext::oneapi::dot_acc(v[7], xb.w, sum);
++                acc[c] = fmaf(dw * b.xd[(size_t) c * nb + kb], (float) sum, acc[c]);
++            }
++    }
++#pragma unroll
++    for (int c = 0; c < NC; ++c)
++         {
+             const float v = warp_sum(acc[c]);
+             if (lane == 0) b.y[c * b.ycs + row] = b.alpha * v + (b.bias != nullptr ? b.bias[row] : 0.0f);
+         }
+@@ -2071,6 +2224,86 @@
+ }
+ void mv_set(int f, const BfJobs& J, int nj, int max_n, int max_c, bool vec, cudaStream_t s) {
+     if (nj == 0) return;
++
++    // B60: a DSpark verification step often has exactly 2..6 columns.
++    // Keep the original dispatch for heterogeneous batches and unaligned rows.
++    static const bool exact = [] {
++        const char* s = std::getenv("WS_1214_Q8_EXACT");
++        return s && std::strcmp(s, "1") == 0;
++    }();
++
++    static const char* sx_path=[]()->const char* {
++        const char* p=std::getenv("SHUANGXI_Q8_PATH");
++        if (!p || std::strlen(p)!=6 || std::strspn(p,"012")!=6) return nullptr;
++        return p;
++    }();
++    if (sx_path && exact && f==2 && vec && max_c>=1 && max_c<=6 && sx_path[max_c-1]!='0') {
++        bool match=nj>0;
++        for (int j=0;j<nj;++j) {
++            const BfJob& b=J.j[j];
++            match &= (b.ncol==max_c && b.k>=64 && b.k%64==0 && b.w!=nullptr &&
++                      (reinterpret_cast<uintptr_t>(b.w)&3u)==0 && (b.ld&3u)==0 &&
++                      b.ld>=size_t(b.k/32)*34 && b.xq && b.xd);
++        }
++        if (match) {
++            const dim3 grid((unsigned)((max_n + kWarps - 1) / kWarps), (unsigned)nj);
++            const unsigned mark=1u<<max_c;
++            static std::atomic<unsigned> sx_seen{0};
++            if (!(sx_seen.load(std::memory_order_relaxed)&mark) && !(sx_seen.fetch_or(mark)&mark))
++                std::fprintf(stderr,"Shuangxi: Q8 read %c width %d k=%d n=%d jobs=%d\n",
++                             sx_path[max_c-1], max_c, J.j[0].k, J.j[0].n, nj);
++            switch (max_c) {
++            case 1: {
++                if (sx_path[0]=='2') { MAYA_LAUNCH(grid,kThreads,s,sx_direct<1>)( J); }
++                else { MAYA_LAUNCH(grid,kThreads,s,sx_staged<1>)( J); }
++                return;
++            }
++            case 2: {
++                if (sx_path[1]=='2') { MAYA_LAUNCH(grid,kThreads,s,sx_direct<2>)( J); }
++                else { MAYA_LAUNCH(grid,kThreads,s,sx_staged<2>)( J); }
++                return;
++            }
++            case 3: {
++                if (sx_path[2]=='2') { MAYA_LAUNCH(grid,kThreads,s,sx_direct<3>)( J); }
++                else { MAYA_LAUNCH(grid,kThreads,s,sx_staged<3>)( J); }
++                return;
++            }
++            case 4: {
++                if (sx_path[3]=='2') { MAYA_LAUNCH(grid,kThreads,s,sx_direct<4>)( J); }
++                else { MAYA_LAUNCH(grid,kThreads,s,sx_staged<4>)( J); }
++                return;
++            }
++            case 5: {
++                if (sx_path[4]=='2') { MAYA_LAUNCH(grid,kThreads,s,sx_direct<5>)( J); }
++                else { MAYA_LAUNCH(grid,kThreads,s,sx_staged<5>)( J); }
++                return;
++            }
++            case 6: {
++                if (sx_path[5]=='2') { MAYA_LAUNCH(grid,kThreads,s,sx_direct<6>)( J); }
++                else { MAYA_LAUNCH(grid,kThreads,s,sx_staged<6>)( J); }
++                return;
++            }
++            }
++        }
++    }
++    if (exact && f == 2 && vec && max_c >= 2 && max_c <= 6) {
++        bool same = true;
++        for (int j = 0; j < nj; ++j) same &= J.j[j].ncol == max_c;
++        if (same) {
++            const dim3 grid((unsigned)((max_n + kWarps - 1) / kWarps), (unsigned)nj);
++            static std::atomic<unsigned> seen{0};
++            unsigned bit = 1u << max_c;
++            if (!(seen.load(std::memory_order_relaxed) & bit) && !(seen.fetch_or(bit) & bit))
++                std::fprintf(stderr,"local1214: Q8 exact width %d selected\n",max_c);
++            switch (max_c) {
++                case 2: { MAYA_LAUNCH(grid, kThreads, s, q8_mv_exact<2>)( J); return; }
++                case 3: { MAYA_LAUNCH(grid, kThreads, s, q8_mv_exact<3>)( J); return; }
++                case 4: { MAYA_LAUNCH(grid, kThreads, s, q8_mv_exact<4>)( J); return; }
++                case 5: { MAYA_LAUNCH(grid, kThreads, s, q8_mv_exact<5>)( J); return; }
++                case 6: { MAYA_LAUNCH(grid, kThreads, s, q8_mv_exact<6>)( J); return; }
++            }
++        }
++    }
+     if (max_c <= 1) mv_launch<1>(f, J, nj, max_n, vec, s);
+     else if (max_c <= 2) mv_launch<2>(f, J, nj, max_n, vec, s);
+     else if (max_c <= 4) mv_launch<4>(f, J, nj, max_n, vec, s);
+@@ -2389,6 +2622,49 @@
+     launch_mx_combine(c, 1, s);
+     check("moe_down");
+ }
++void ws_moe_down_ready(const x3::MoeArgs& a, const float* h, const float* sh_out, float* out, cudaStream_t s, const unsigned* flag, unsigned seq) {
++    graphs::Dyn dyn;   // (MAYA_DS4_GRAPHS: the combine's cpu_part / cpu_flag / cpu_picks - the answer's ring slot)
++    if (!mx_geometry("moe_down", a.k, a.n_embd, a.n_ff) || h == nullptr) { ::maya::sycl_compat::ds4::host_wait(s,flag,seq); return; }
++    Scratch* sc = scratch(s);
++    if (sc == nullptr) { ::maya::sycl_compat::ds4::host_wait(s,flag,seq); return; }
++    MxArgs m = mx_args(a.lay, a.n_embd, a.n_ff, a.limit);
++    m.plan_ptr = a.plan_ptr;
++    m.h = const_cast<float*>(h);
++    m.part = sc->part;
++    m.hq = sc->hq;
++    m.hd = sc->hd;
++    const bool mx = mx_role(a.lay, false);
++    (mx ? q8_quant : iq_act_quant)(h, (size_t) a.n_ff, a.k, a.n_ff, sc->hq, sc->hd, s);
++    if (!mx) {   // a low-bit down: ds4_iq's, then the same combine
++        iq::Args ia;
++        if (!iq_args(a.lay, a.n_embd, a.n_ff, a.limit, ia, "moe_down", false)) { ::maya::sycl_compat::ds4::host_wait(s,flag,seq); return; }
++        ia.plan_ptr = a.plan_ptr;
++        ia.part = sc->part;
++        ia.hq = sc->hq;
++        ia.hd = sc->hd;
++        iq::down(ia, a.k, 1, s);
++    } else {
++        launch_groups<DownK>(m, a.n_embd, a.k, 1, s);
++    }
++    CombArgs c{};
++    c.plan_ptr = a.plan_ptr;
++    c.plan_w = a.plan_w;
++    c.part = sc->part;
++    c.cpu_part = a.cpu_part;
++    c.cpu_stride = (size_t) a.n_embd;
++    c.cpu_flag = a.cpu_flag;
++    c.cpu_picks = a.cpu_picks;
++    c.cpu_pick_stride = a.cpu_pick_stride;
++    c.cpu_pmask = a.cpu_pmask;
++    c.sh_out = sh_out;
++    c.out = out;
++    c.out_stride = (size_t) a.n_embd;
++    c.k = a.k;
++    c.n_embd = a.n_embd;
++    ::maya::sycl_compat::ds4::host_wait(s,flag,seq);
++    launch_mx_combine(c, 1, s);
++    check("moe_down");
++}
+ 
+ bool win_experts_combine(const x3::WinArgs& a, cudaStream_t s) {
+     graphs::Dyn dyn;
+@@ -2435,6 +2711,27 @@
+     m.hq = sc->hq;
+     m.hd = sc->hd;
+     const int groups = a.T * a.k;   // at most (the blocks past the real count return at once)
++
++    // DSpark may propose 5 rows while many experts see just one of them.
++    // NE sizes the per-lane arrays and the step of the inner loop, not
++    // the work list. All groups, entries, quantization and sums stay live.
++    static const int ws_limit = [] {
++        const char* e = std::getenv("WS_1214_EXPERT_TILE");
++        if (e && std::strcmp(e, "2") == 0) return 2;
++        if (e && std::strcmp(e, "4") == 0) return 4;
++        return 0;
++    }();
++    // The trunk selects six experts. The eight slots per row in the plan
++    // include padding and the DSpark layers select only three experts.
++    int ws_width = a.T;
++    if (ws_limit && a.T > ws_limit && a.T <= 6 && a.n_embd == 5120 &&
++        a.n_ff == 2304 && a.k == 6 && a.grp_ptr != nullptr) {
++        ws_width = ws_limit;
++        static std::atomic<unsigned> seen{0};
++        unsigned bit = 1u << a.T;
++        if (!(seen.load(std::memory_order_relaxed) & bit) && !(seen.fetch_or(bit) & bit))
++            std::fprintf(stderr, "local1214: expert tile %d for %d rows\n", ws_width, a.T);
++    }
+     const bool mx_gu = mx_role(a.lay, true), mx_d = mx_role(a.lay, false);
+     iq::Args ia;
+     if (!mx_gu || !mx_d) {   // a low-bit role: ds4_iq's kernels on the same groups and scratch
+@@ -2453,12 +2750,12 @@
+         ia.hd = sc->hd;
+     }
+     (mx_gu ? q8_quant : iq_act_quant)(a.x, a.x_stride, a.T, a.n_embd, sc->xq, sc->xd, s);
+-    if (mx_gu) launch_groups<GateUpK>(m, a.n_ff, groups, a.T, s);
+-    else iq::gate_up(ia, groups, a.T, s);
++    if (mx_gu) launch_groups<GateUpK>(m, a.n_ff, groups, ws_width, s);
++    else iq::gate_up(ia, groups, ws_width, s);
+     // (rows of picks not on the device: unused)
+     (mx_d ? q8_quant : iq_act_quant)(a.h, (size_t) a.n_ff, a.T * 8, a.n_ff, sc->hq, sc->hd, s);
+-    if (mx_d) launch_groups<DownK>(m, a.n_embd, groups, a.T, s);
+-    else iq::down(ia, groups, a.T, s);
++    if (mx_d) launch_groups<DownK>(m, a.n_embd, groups, ws_width, s);
++    else iq::down(ia, groups, ws_width, s);
+     if (skip_combine) {
+         check("win_experts");
+         return true;
+--- a/src/kernels/cpu/iq_avx2.cpp
++++ b/src/kernels/cpu/iq_avx2.cpp
+@@ -905,12 +905,17 @@
+     // opt-in: on one core 1.05x ggml's dot, but in the 4-GPU decode with every core and SMT sibling busy no faster
+     // (4 streams, 10,21,33 split: 19.5-19.8 tok/s a stream with it, 20.2-20.8 with ggml's) - MAYA_IQ2XXS_1T=1 tries it
+     static const bool iq2xxs = std::getenv("MAYA_IQ2XXS_1T") != nullptr && std::atoi(std::getenv("MAYA_IQ2XXS_1T")) != 0;
++    if (type == 11) {
++        const char* opt = std::getenv("WS_IQ3_Q3_1T");
++        return opt && std::atoi(opt)==1;
++    }
+     return type == 17 || type == 18 || type == 21 || type == 29 || (type == 16 && iq2xxs);
+ }
+ 
+ void iq256_rows1(int type, const uint8_t* w, size_t row_bytes, int n, const void* const* act, int nt, float* const* out,
+                  int r0, int r1) {
+-    if (type == 16) rows1<16>(w, row_bytes, n, act, nt, out, r0, r1);
++    if (type == 11) dot_rows_nt<11>(nt, w, row_bytes, n, act, out, r0, r1);
++    else if (type == 16) rows1<16>(w, row_bytes, n, act, nt, out, r0, r1);
+     else if (type == 18) rows1<18>(w, row_bytes, n, act, nt, out, r0, r1);
+     else if (type == 21) rows1<21>(w, row_bytes, n, act, nt, out, r0, r1);
+     else if (type == 29) dot_rows_nt<29>(nt, w, row_bytes, n, act, out, r0, r1);

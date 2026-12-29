@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+*.gguf
+*.safetensors
+*.bin
+*.o
+*.so
+*.log
+.env
+.venv/
+/build/
+/out/
+/models/
+/pack/
+/runtime/
