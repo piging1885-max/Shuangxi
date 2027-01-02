@@ -99,6 +99,8 @@ python3 -IB reproduce.py --fetch-sources
 
 ## 授權與致謝
 
+專案維護者提出「加速不能犧牲回答品質」的要求，親自試用，指出哪些回答變得太簡略，並決定哪些改動留下。Codex 協助改寫雙卡運算程式、執行對照測試和整理數據，也為雙溪取名，畫了頁首的兩條溪流。
+
 謝謝 Project Maya、Strata、ggml 和 llama.cpp 的貢獻者。這是獨立的 DeepSeek 衍生專案。雙溪新增的程式採 [MIT](LICENSE)，上游著作權聲明與授權全文見[第三方授權聲明](THIRD_PARTY_NOTICES.md)。倉庫不附模型權重、草稿權重或執行檔。模型與題庫依各自發布條款取得。
 
 [版本變更](CHANGELOG.md)　·　[專家配置來源](profiles/README.md)　·　[檔案校驗清單](SHA256SUMS)

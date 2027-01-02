@@ -143,4 +143,8 @@ Use Ctrl+C, wait for both GPUs to release memory and restart with the other mode
 
 I made a deal with Codex. If we broke 20 tokens per second on these two cards, it could name the engine and I would put it on GitHub. The first run to cross the line took **longer** to finish the four questions. It still counted. Shuangxi means two streams coming together.
 
+## Credits and license
+
+The maintainer set the goal of speeding up inference without sacrificing answer quality, tried the builds, pointed out where answers lost detail and decided which changes to keep. Codex helped write the dual-GPU code, run comparisons and document the results. It also named Shuangxi and drew the two streams at the top of this page.
+
 Shuangxi’s additions use the [MIT license](LICENSE). The [third-party notices](THIRD_PARTY_NOTICES.md) retain upstream credits. No model weights or executables are included. [Changes](CHANGELOG.md) · [Evidence and protocol](benchmarks/README.md) · [Contributing](CONTRIBUTING.md)
