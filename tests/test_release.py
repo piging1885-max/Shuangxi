@@ -52,6 +52,11 @@ class PatchTests(unittest.TestCase):
 
     def test_compilation_plan(self):
         originals = {n: Path("upstream") / n for n in build.FILES}
+        self.check_plan(originals)
+        originals[build.MAIN] = Path("upstream") / build.MAIN
+        self.check_plan(originals)
+
+    def check_plan(self, originals):
         jobs, objects = [], []
         for name, path in originals.items():
             target = "maya_kernels_cpu.dir" if name == build.CPU else "ds4_sycl_kern.dir"
@@ -62,7 +67,7 @@ class PatchTests(unittest.TestCase):
         link = ": && icpx " + " ".join(objects) + " -o maya-ds4 libmaya_kernels_cpu.a && :"
         out = Path("output")
         compiles, argv = build.plan(jobs + [link], originals, out)
-        self.assertEqual(len(compiles), 4)
+        self.assertEqual(len(compiles), len(originals))
         self.assertEqual(argv[argv.index("-o")+1], str(out / "shuangxi-ds4"))
         self.assertEqual(argv[argv.index("libmaya_kernels_cpu.a")-1], str(out / "iq_avx2.cpp.o"))
         for cc, src, obj in compiles:

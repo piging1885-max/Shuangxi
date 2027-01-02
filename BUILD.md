@@ -1,150 +1,200 @@
-# 雙溪的建置與執行
+[雙溪首頁](README.md)　/　[English quick start](README.en.md)　/　[跑同一題](benchmarks/README.md)
 
-雙溪是給雙 Intel Arc Pro B60 的 DeepSeek 1214 文字推論實驗。公開版包含兩條修改路徑，沿用 [Project Maya](https://github.com/mw00/project-maya/tree/a47693dba72018486d0ead05cc4243b8ca73ea85) 的載入器、取樣器、DSpark 驗證與伺服器。建置時需要上游原始碼，跑推論時才需要模型。倉庫裡沒有執行檔、模型權重或聊天資料。
+# 從乾淨目錄到第一份回答
 
-| 目標 | 從哪裡開始 | 會做什麼 |
+| 你現在有什麼 | 能做到哪一步 | 成功時會看到 |
 | --- | --- | --- |
-| 核對公開數字 | 第 1 步 | 讀取 15 筆逐題計時資料 |
-| 檢視修改 | 第 2 步 | 在記憶體裡重建兩套原始碼，逐階段核對 SHA-256 |
-| 編譯 | 第 3 步 | 從本機可信任的 Maya Ninja 建置目錄取得編譯參數 |
-| 檢查權重 | 第 4、5 步 | 建立暫存索引並執行 `--pack-info` |
-| 本機對話 | 第 6 步 | 載入一個模型，用 Maya 網頁或相容 API 送出請求 |
+| Python 3.10 以上 | [核對數據](#verify) | 16 次啟動、各題耗時與排除原因 |
+| 加上網路或固定版上游原始碼 | [重建三套原始碼](#source) | 各組的來源 SHA-256 |
+| Linux、oneAPI、CMake 和 Ninja | [編出引擎](#compile) | `shuangxi-ds4` 與對應的 oneMKL 程式庫 |
+| IQ3、Engram 和 DSpark | [檢查索引](#weights) | 48,529 個張量通過檢查 |
+| 兩張空閒的 B60、足夠的 RAM 與 NVMe | [啟動服務](#serve) | 模型識別正確，收到包含正文的完整串流 |
 
-## 1. 先用 Python 重算成績
+這個版本針對 **Linux x86-64、兩張 24 GB B60 與 192 GB 級主記憶體**。採文字模式，單一模型、單一請求。下方指令不需要更動 BIOS 或常駐服務。長時間推論前請先閱讀[穩定性紀錄](docs/ENGINE.md)。完整推論會同時吃掉大量 RAM、顯存和磁碟頻寬，請在獨佔的測試環境操作。
 
-在雙溪倉庫根目錄執行。這一步只用 Python 3.10 以上的標準函式庫。
+<a id="verify"></a>
+## 1　先確認拿到完整版本
+
+從一個新的父目錄開始。保留 `git rev-parse HEAD` 印出的版本號，之後可以在另一份新的 checkout 用 `git checkout --detach` 回到同一版。若你已經取得倉庫，跳過前兩行。
 
 ```bash
-python3 -B tests/test_release.py
-python3 -B benchmarks/report.py
+git clone https://github.com/piging1885-max/Shuangxi.git
+cd Shuangxi
+git rev-parse HEAD
+python3 -IB reproduce.py --details
+python3 -IB reproduce.py --html shuangxi.html
+python3 -IB -m unittest discover -s tests
 ```
 
-[逐題數據](benchmarks/timings.csv) 中的 `first_s` 從送出請求算到第一個串流 token，`body_s` 是繁中長答開始顯示正文的時間。`wall_s` 包含等待和生成。`reused_tokens` 表示這次輸入有幾個 token 已算過。`check` 的 `ungraded` 代表沒有逐項核對答案。
+開啟 `shuangxi.html` 就能離線切換各組計時。Windows 可把 `python3` 換成 `py -3`。測試只用標準函式庫，其中一項會在暫時的本機回環埠送出合成串流，不連外。`SHA256SUMS` 列出同版受追蹤檔案的 SHA-256，清單本身除外。這份檔案可抓到本機內容變更。要驗證來源，請另外核對倉庫與 commit。請保留 LF 換行。
 
-生成速度用 `Σ(輸出 token − 1) ÷ Σ(wall_s − first_s)` 計算，含思考。連同讀題計算時用 `Σ輸出 token ÷ Σwall_s`。模型已經載入，啟動時間不計。兩組 32K 各四題都依次測查找、反序、十筆抽查和跨午夜計算。1M 多一題跨段彙總。表中的 1M 數據採用五題都完成的那輪，保留第三題未通過的結果。兩筆繁中長答的溫度是 1，種子都是 19174。這份資料可重算時間，無法用來重播原對話或獨立評分。
+下列指令只下載固定版本的七份小型來源，驗證後在暫存目錄執行上游的 Intel 轉換工具，最後核對三組結果。已有固定版上游的人可直接使用第 2 步的本機指令。
 
-## 2. 準備固定的 Maya 版本
+```bash
+python3 -IB reproduce.py --fetch-sources
+```
 
-以下指令使用 Linux x86-64 和 Bash。從雙溪倉庫根目錄開始，在同一個 shell 依序操作。工作目錄建在倉庫旁邊，請選一個尚未使用、不含空白的路徑。先準備 Git、Python 3.10 以上和一個乾淨的 Python 環境。取得上游時只需執行一次。
+預期末段包含下列字串。
+
+```text
+v5 verified 5 source files and 4 headers
+Bundle SHA-256: 84d68d3d412ae07718c043a41425f672c7190f56dc83d34d4c1886d41520d1b6
+All source bundles verified. No compilation or inference was performed.
+```
+
+<a id="source"></a>
+## 2　固定上游與建置位置
+
+接下來使用 Linux Bash，在同一個終端機內逐段操作。從雙溪倉庫根目錄開始，工作目錄建在倉庫旁，路徑不要有空白。`mkdir` 若報已存在，請另選新的 `WORK`。任一步失敗就先看[疑難排解](#help)，避免沿用不完整的產物。
 
 ```bash
 SX="$PWD"
 WORK="$(dirname "$SX")/shuangxi-work"
 MAYA="$WORK/maya"
 BUILD="$WORK/build"
+ENGINE="$WORK/v5"
 PIN=a47693dba72018486d0ead05cc4243b8ca73ea85
 mkdir -m 700 "$WORK"
-git clone --filter=blob:none --no-checkout https://github.com/mw00/project-maya.git "$MAYA"
+git clone --filter=blob:none --no-checkout https://github.com/mw00/MayaEngine.git "$MAYA"
 git -C "$MAYA" checkout --detach "$PIN"
 git -C "$MAYA" rev-parse HEAD
+python3 -IB "$SX/reproduce.py" --source "$MAYA"
 ```
 
-先確認最後一行和 `PIN` 一致。只想檢查原始碼時，以下步驟不需要 Intel 工具鏈、顯示卡或模型。它會呼叫上游的 Intel 轉換工具，在獨立目錄重現 CMake 產生的三個 SYCL 輸入。任一指令報錯時先處理錯誤，再進行下一步。
+上游版本為 [MayaEngine a47693d](https://github.com/mw00/MayaEngine/tree/a47693dba72018486d0ead05cc4243b8ca73ea85)。請核對 `HEAD` 與 `PIN` 相同。建置需要完整上游，含共用程式、標頭、Python 服務與工具。步驟 1 的七份小型來源僅夠檢查雙溪修改。
 
-```bash
-python3 -B "$MAYA/tools/intel_src_pass.py" --root "$MAYA" --out "$WORK/check/intel_src" \
-  src/ds4/ds4_model.cu src/ds4/ds4_kernels.cu src/ds4/ds4_gguf.cu
-for variant in parallel layered
-do
-  python3 -B "$SX/build.py" --source "$MAYA" --build "$WORK/check" --profile "$variant" --verify
-done
-```
+[build.py](build.py) 先核對經 Intel 轉換後的三個 GPU 檔和原始 CPU 檔。`parallel` 套用 `common → parallel`，`layered` 套用 `common → layered`，`v5` 套用 `common → parallel → v5` 並修改 `ds4_main.cpp`。各階段摘要都在 [sources.json](sources.json)。不要在上游 CUDA 原始碼直接套用這幾份 patch。選用的 IQ3 配置沒有載入 LoRA。
 
-`--verify` 會核對上游的 CMake 入口、Intel 轉換工具、四個編譯單元及三個標頭。要閱讀重建結果，可將 `--verify` 改成 `--prepare --out "$WORK/view-$variant"`。請保留 LF 換行。每次建置雙溪都使用新目錄，工具會拒絕覆寫之前的輸出。
+<a id="compile"></a>
+## 3　編譯第五版
 
-[共同修改](patches/common.patch) 套在 Intel 轉換後的三個 GPU 檔和上游原始的 CPU 檔。之後只套[同層](patches/parallel.patch)或[分層](patches/layered.patch)其中一份。請勿把兩者串接，或直接在上游 CUDA 原始碼執行 `git apply`。[sources.json](sources.json) 列出各階段的預期內容摘要。`include/ws_ds41_lora.hpp` 是建置時包含的可選支援程式，這裡的 IQ3 設定沒有載入轉接權重。
-
-## 3. 在 Linux 編譯
-
-先準備 Linux 環境，裝好 Intel GPU 驅動、Level Zero、Intel oneAPI DPC++/C++、oneMKL 與 oneTBB。先依安裝方式載入 oneAPI 的環境變數。確認 `icpx`、`sycl-ls`、`cmake` 與 `ninja` 在搜尋路徑中，`MKLROOT` 指向可用的 oneMKL。開發機使用 IntelLLVM 2026.2.1、oneMKL 2026.2、CMake 4.2.3、Ninja 和 Release 模式。原始碼針對 Battlemage G21 預先編譯。其他裝置與編譯器版本尚未驗證。
+實測環境使用 IntelLLVM 2026.2.1、oneMKL 2026.2、CMake 4.2.3、Ninja、Release 和 Battlemage G21 預先編譯。上游需要 CMake 3.24 以上。先備妥 Intel GPU 驅動、Level Zero、oneAPI DPC++/C++、oneMKL、oneTBB，依安裝方式載入 oneAPI 環境。確認 `MKLROOT` 存在，`sycl-ls` 中可見兩張目標卡，且在 Level Zero GPU 順序中為 0、1。若有內顯，先確認實際列舉順序。
 
 ```bash
 icpx --version
+cmake --version
+ninja --version
 sycl-ls
+test -d "$MKLROOT"
 cmake -S "$MAYA" -B "$BUILD" -G Ninja \
   -DCMAKE_CXX_COMPILER=icpx -DCMAKE_BUILD_TYPE=Release \
   -DMAYA_ENABLE_SYCL=ON -DMAYA_ENABLE_CUDA=OFF -DMAYA_ENABLE_HIP=OFF \
   -DMAYA_BUILD_TESTS=OFF -DMAYA_NATIVE_EXPERTS=ON -DMAYA_SYCL_ONEMKL=ON \
   -DMAYA_DS4_SYCL_TARGETS=intel_gpu_bmg_g21 -DMAYA_SYCL_GLM_SPLIT=per_source
 cmake --build "$BUILD" --target maya-ds4 --parallel 2
+test -f "$BUILD/libmaya-onemkl.so"
+python3 -B "$SX/build.py" --source "$MAYA" --build "$BUILD" \
+  --profile v5 --out "$ENGINE"
 ```
 
-檢查 CMake 是否找到 oneMKL，並確認 `$BUILD/libmaya-onemkl.so` 存在。只需要同層版可以只執行第一條建置命令。
+雙溪從可信任建置樹的 `ninja -t commands maya-ds4` 擷取編譯與連結規則。第五版重編五個檔案，較早的兩版各四個。修改後的 CPU 物件放在原靜態程式庫前。請讓 `shuangxi-ds4`、`libmaya-onemkl.so` 和 `shuangxi.profile` 留在同一目錄。
+
+<details>
+<summary>只看修改後的原始碼、做語法檢查，或另建舊版</summary>
 
 ```bash
+python3 -B "$SX/build.py" --source "$MAYA" --build "$BUILD" \
+  --profile v5 --prepare --out "$WORK/read-v5"
+python3 -B "$SX/build.py" --source "$MAYA" --build "$BUILD" \
+  --profile v5 --syntax --out "$WORK/syntax-v5"
 python3 -B "$SX/build.py" --source "$MAYA" --build "$BUILD" \
   --profile parallel --out "$WORK/parallel"
 python3 -B "$SX/build.py" --source "$MAYA" --build "$BUILD" \
   --profile layered --out "$WORK/layered"
 ```
 
-`build.py` 使用 `ninja -t commands maya-ds4` 擷取同一建置的編譯與連結規則。它重編四個檔案，讓修改過的 CPU 物件先於原本的靜態程式庫連結，並將 oneMKL 介面庫複製到新執行檔旁。保留輸出目錄內的 `shuangxi-ds4`、`libmaya-onemkl.so` 和 `shuangxi.profile`。如只想檢查編譯語法，在建置命令加上 `--syntax` 並改用另一個新輸出目錄。
+只執行需要的命令。工具要求新的輸出目錄以免蓋到舊產物，也拒絕在上游、其建置目錄或雙溪倉庫內輸出。`--prepare` 只寫來源，`--syntax` 不連結。切換舊版時把 `ENGINE` 指向已建好的相應目錄，啟動時省略 `--v5-mode`。
 
-## 4. 選擇一套模型檔
+</details>
 
-依發布者的使用條款取得下列檔案。所有檔名、檔案大小和公開版本的 SHA-256 都列在 [weights.json](weights.json)。下列兩種方式擇一即可，兩者都要另備 DSpark。
+<a id="weights"></a>
+## 4　準備權重與 Python 環境
 
-- **建議先用七片原版**。從 [Huihui UD-IQ3_XXS](https://huggingface.co/huihui-ai/Huihui-DeepSeek-V4.1-Flash-1214-abliterated-GGUF/tree/7b26e8940a3041b479f1d328ab4450b42e79fd92/unsloth/UD-IQ3_XXS) 取得編號 1 至 7 的 GGUF，放在同一目錄。第 1 片有詞表及描述資料，第 2 至 6 片是主體張量，第 7 片存放 Q6_K Engram。七片合計約 367.6 GiB。
-- **已有 Maya-XS 分片時**。保留上述第 1 至 6 片，另將 [Maya-XS](https://huggingface.co/peasantsmith/DeepSeek-V4.1-Flash-1214-Maya-GGUF/tree/44a69fda788a7faacb54b71e49fdbe35244bcbaa/Maya-XS) 的第 4、5 片放在一個只含這兩個 GGUF 的目錄，用 `--split-engram` 指向該目錄。這是實測的讀取方式。主體仍是 Huihui IQ3。
-- **DSpark**。從[同版草稿模型](https://huggingface.co/peasantsmith/DeepSeek-V4.1-Flash-1214-Maya-GGUF/tree/44a69fda788a7faacb54b71e49fdbe35244bcbaa/dspark) 取得 `dspark-xs2.json` 與 `dspark-xs2.bin`，放在一起。兩者合計約 4.25 GB。
+[weights.json](weights.json) 列出兩種佈局下可能用到的 11 個檔案、大小和 SHA-256。**選一種佈局，另加同一組 DSpark。** 請依發布者條款取得模型。把現有檔案所在的唯讀目錄傳給工具即可，無須複製或合併 GGUF。
 
-請把權重放在可信任的唯讀位置。用來建立索引的空間很小，無須再複製整套權重。上游索引格式對路徑有部分限制，建議各目錄名都不要包含空白。
+| 佈局 | 主體 | Q6_K Engram | 用途 |
+| --- | --- | --- | --- |
+| A | [Huihui UD-IQ3_XXS](https://huggingface.co/huihui-ai/Huihui-DeepSeek-V4.1-Flash-1214-abliterated-GGUF/tree/7b26e8940a3041b479f1d328ab4450b42e79fd92/unsloth/UD-IQ3_XXS) 第 1～7 片，共約 367.6 GiB | 第 7 片已包含 | 從零取得時檔案較好管理 |
+| B | 上述第 1～6 片，約 217.4 GiB | [Maya-XS](https://huggingface.co/peasantsmith/DeepSeek-V4.1-Flash-1214-Maya-GGUF/tree/44a69fda788a7faacb54b71e49fdbe35244bcbaa/Maya-XS) 第 4、5 片 | **公開成績使用這組** |
 
-## 5. 只檢查索引
+[DSpark 草稿](https://huggingface.co/peasantsmith/DeepSeek-V4.1-Flash-1214-Maya-GGUF/tree/44a69fda788a7faacb54b71e49fdbe35244bcbaa/dspark) 要同時取得 `dspark-xs2.json` 和 `dspark-xs2.bin`，合計約 4.25 GB。含草稿時請預留約 400 GB 給模型本身，另外留出下載與編譯空間。兩個分表和單一第 7 片的索引形狀相符，未獨立證明所有內容完全相同。
 
-把 `MODEL` 和 `DRAFT` 改為你實際的目錄，`ENGINE` 選擇第 3 步建好的其中一個目錄。一般帳號執行即可。使用七片原版時，保持 `TABLE_ARGS=()`。若你已經有兩片獨立的 Engram，請改成 `TABLE_ARGS=(--split-engram "$WORK/tables")`，並按實際情況調整路徑。
+以下建立隔離的 Python 環境，安裝[固定版上游的執行依賴](https://github.com/mw00/MayaEngine/blob/a47693dba72018486d0ead05cc4243b8ca73ea85/setup.py)。使用既有環境時可跳過建立與安裝。套件相依範圍依上游，未鎖定所有間接依賴。
+
+```bash
+python3 -m venv "$WORK/venv"
+source "$WORK/venv/bin/activate"
+python3 -m pip install numpy jinja2 regex pyyaml tqdm requests pillow psutil 'jsonschema>=4.18,<5'
+```
+
+把以下變數換成實際目錄。佈局 A 保留空陣列。佈局 B 取消最後一行註解，指向只放上述兩片表的目錄。
 
 ```bash
 MODEL="$WORK/weights/UD-IQ3_XXS"
 DRAFT="$WORK/weights/dspark"
-ENGINE="$WORK/parallel"
 TABLE_ARGS=()
-python3 -B "$SX/run.py" --source "$MAYA" --engine "$ENGINE" \
-  --model "$MODEL" --drafter "$DRAFT" "${TABLE_ARGS[@]}"
+# TABLE_ARGS=(--split-engram "$WORK/weights/tables")
 ```
 
-工具會核對檔名、檔案大小及草稿清單摘要。加上 `--hash-weights` 才會逐一讀完並檢查所有選用的權重，第一次使用時建議加上。兩種檔案布局都應有 48,529 筆張量索引，包含 DSpark 和兩張 Q6_K 表。工具只在本次的暫存索引移除第 8 至 28 層兩種 Q8_0 矩陣多出的單位維度，共 42 筆。原檔位移、位元組數及權重保持不變。
+## 5　先驗檔，再載入
 
-預設會執行引擎的 `--pack-info`，核對檔案可讀性和量化格式支援，接著結束。若檢查失敗，先看第一個錯誤，確認上游版本、分片和目錄。通過靜態檢查後，顯存容量、生成品質及速度都還需要實測。
-
-### 選擇專家頻次檔
-
-`parallel` 和 `layered` 都支援以下選項，檢查與啟動時使用同一個選項即可。更換頻次檔只需重新啟動，也能沿用原本的編譯結果。
-
-| 啟動參數 | 初始配置 |
-| --- | --- |
-| 省略或 `--expert-preset balanced` | 雙溪實測的 [Shuangxi Balanced](profiles/README.md) |
-| `--expert-preset maya` | 固定版 Maya 的 `data/expert-profile-ds4.bin`，與首版公開設定一致 |
-| `--expert-profile /path/to/counts.bin` | 自訂的 40 × 384 個小端序 uint32 計數 |
-
-兩個內建選項會驗證 SHA-256。使用自訂檔時只檢查檔案長度，請自行確認來源。選項互斥，缺檔或驗證失敗會中止。請在啟動訊息中核對 `Engine` 和 `Expert placement`。所有選項都使用 `--profile-readonly`，不會把新對話的統計寫回檔案。
-
-## 6. 在本機對話
-
-先確認兩張卡都空閒，並在 Level Zero 列為第 0、1 張裝置。這兩種設定各自都會使用兩張卡。讀題區塊設為 16,384，每張卡預留 2,304 MiB。`--ssd-cache 156` 是 Maya 放在主記憶體裡的專家快取額度。請在有足夠餘量的 192 GB 級機器上使用，保留系統與應用程式所需資源。
-
-以下在目前 Python 虛擬環境安裝[上游列出的執行依賴](https://github.com/mw00/project-maya/blob/a47693dba72018486d0ead05cc4243b8ca73ea85/setup.py)。已安裝的環境可以跳過第一行。
+以一般 Linux 使用者執行。第一次建議全檔驗證，會順序讀完所有選用的權重。日後同一組未變動檔案可省略 `--hash-weights`，仍會核對檔名、大小和草稿清單。
 
 ```bash
-python3 -m pip install numpy jinja2 regex pyyaml tqdm requests pillow psutil 'jsonschema>=4.18,<5'
 python3 -B "$SX/run.py" --source "$MAYA" --engine "$ENGINE" \
-  --model "$MODEL" --drafter "$DRAFT" "${TABLE_ARGS[@]}" --serve
+  --model "$MODEL" --drafter "$DRAFT" "${TABLE_ARGS[@]}" --hash-weights
 ```
 
-等候 Maya 顯示就緒，再從同一台電腦開啟 `http://127.0.0.1:8095/`。這是公開工具的本機回環位址與上游預設連接埠。也可在另一個終端機向本機 API 送出測試。以下範例適用同層版，若使用分層版請改成 `deepseek-1214-shuangxi-layered`。實際模型名稱可查 `/v1/models`。
+產生索引時把第 8～28 層兩類 Q8_0 矩陣的前兩個單位維度去掉，共 42 筆。只動暫存索引。原始權重、位移和位元組數維持不變。檢查包含兩張 Q6_K 表、草稿與總共 48,529 個張量，再執行引擎的 `--pack-info`。看見 `Pack check complete. No inference was requested.` 表示這一步結束。
+
+<a id="serve"></a>
+## 6　啟動與對話
+
+兩張卡需要同時空閒。先開一個終端機執行下方命令，等候服務就緒。預設僅聆聽 `127.0.0.1:8095`。若自己設了 `MAYA_API_KEY`，後續請求需依上游規則帶認證。不要把金鑰寫進請求範例或公開紀錄。
+
+```bash
+python3 -B "$SX/run.py" --source "$MAYA" --engine "$ENGINE" \
+  --model "$MODEL" --drafter "$DRAFT" "${TABLE_ARGS[@]}" \
+  --v5-mode narrow --serve
+```
+
+同機瀏覽器開啟 `http://127.0.0.1:8095/`。或在另一個終端機用相容 API。第二段的模型名稱適用於預設第五版 `narrow`，換模式請照第一段列出的 ID。這是連線示例，定量比較另用[測試客戶端](benchmarks/README.md)。
 
 ```bash
 curl -fsS http://127.0.0.1:8095/v1/models
 curl -fsS -N http://127.0.0.1:8095/v1/chat/completions \
   -H 'Content-Type: application/json' \
-  -d '{"model":"deepseek-1214-shuangxi-parallel","messages":[{"role":"user","content":"請用繁體中文解釋記憶體容量和頻寬有何不同。"}],"reasoning_effort":"max","temperature":0,"max_tokens":2048,"stream":true}'
+  -d '{"model":"deepseek-1214-shuangxi-v5-narrow","messages":[{"role":"user","content":"請用繁體中文解釋記憶體容量和頻寬有何不同。"}],"reasoning_effort":"max","temperature":0,"stream":true}'
 ```
 
-按 Ctrl+C 結束，等引擎退出並釋放顯存再換另一套。`--port` 可指定其他本機連接埠。看見新程序啟動時請等到就緒並確認回覆。第一次讀取長文可能需要很久。
+### 同一支第五版執行檔的四種模式
 
-### 重現範圍
+| `--v5-mode` | 作用 | 預設模型 ID 尾段 |
+| --- | --- | --- |
+| `narrow` | 日常自主調度。小批次投影和 CPU 輸入寫回 | `v5-narrow` |
+| `stock` | 沿用第五版雙卡與換入設定，關掉上面兩種改動 | `v5-stock` |
+| `narrow-usm` | 在 narrow 上再設定 `SYCL_USM_HOSTPTR_IMPORT=1`，對應 16 答的啟動條件 | `v5-narrow-usm` |
+| `audit` | 加算對照並記錄診斷計數，請勿用來測速 | `v5-audit` |
 
-- 原始碼已和開發機上兩組實測所用的編譯單元核對，包含四份來源和相應標頭。已從實際 Ninja 規則解析編譯計畫。公開建置工具沒有在乾淨 Linux 環境完整重編並重跑全部推論。
-- 七片和分開儲存的 Engram 已用公開檔頭及 DSpark 清單比對索引，名稱、形狀、型別和大小相符。這項檢查沒有重讀所有權重內容。實機成績採用分開儲存的 Engram。
-- 雙溪實測使用的專家頻次檔已隨附。使用其他配置時，請一併註明引擎版本、頻次檔、輸入、思考設定、輸出上限與停止原因，分開比較讀題時間、生成速度和答案完整度。
-- 雙溪使用上游的文字介面。`parallel` 讓兩張卡一起算一個專家，透過主記憶體以 FP32 合併。`layered` 將 40 層分成 10 層和 30 層。順序與浮點數捨入可能改變後續輸出，同一個種子也可能生成不同長度的答案。
+舊版模型 ID 為 `deepseek-1214-shuangxi-parallel` 和 `deepseek-1214-shuangxi-layered`。每次只跑一支。完成後在伺服器終端機按 Ctrl+C，等程序退出、兩卡釋放顯存，再換另一組。結束會清掉這次的暫存索引與診斷紀錄。`--port` 可改本機埠。
+
+### 選擇專家頻次檔
+
+三種引擎預設使用[雙溪 Balanced](profiles/README.md)，啟動時印出 `Engine`、`Expert placement`。改成 `--expert-preset maya` 可用上游表，或指定 `--expert-profile /path/to/counts.bin` 使用自己的 40 × 384 筆小端序 uint32 計數。內建表查 SHA-256，自訂表只查長度。三者均以 `--profile-readonly` 使用。第五版非預設表的 ID 另外加上 `-maya` 或 `-custom`。
+
+<a id="help"></a>
+## 7　疑難排解
+
+| 現象 | 先看這裡 |
+| --- | --- |
+| 來源或 patch 指紋不符 | 核對 `PIN`、LF 換行、上游 Intel 轉換步驟與本機修改。保留原指紋 |
+| 找不到編譯規則、連結規則或 oneMKL | 核對 Ninja 單配置 Release、`icpx`、`MKLROOT`、`maya-ds4` 和 `libmaya-onemkl.so`。以該版本重新建立獨立目錄 |
+| 無法建立 Python 環境 | 先確認系統 Python 附有對應版本的 `venv` 與 pip，再執行步驟 4 |
+| 缺張量或形狀錯誤 | 核對 1214、IQ3 檔名、DSpark 配對與 A/B 佈局，勿混用其他量化的主體 |
+| 模型就緒但請求無正文 | 檢查模型 ID、`reasoning_content`、結束原因和等待時間。第一個串流片段可能是思考 |
+| 記憶體不足或程序退出 | 停止該輪。`--ssd-cache 156` 佔用的是主記憶體專家快取額度，每卡另預留 2,304 MiB。清點其他工作和驅動佔用 |
+| 裝置遺失、引擎重設或逐位檢查失敗 | 保留結束狀態及去識別的計數。先排除環境和同版重跑差異。不要把異常一輪計為成功 |
+
+**重現範圍**　已從固定上游重建三組來源並核對摘要。第五版來源與既有實機測量使用的修改檔一致。已核對公開模型清單、測試客戶端和計時公式。這次未在一部全新的 Linux 雙 B60 主機上由公開流程完整編譯並重跑成績。其他硬體、驅動、編譯器及長期穩定性仍待獨立驗證。
+
+[開始複測](benchmarks/README.md)　·　[閱讀引擎設計](docs/ENGINE.md)

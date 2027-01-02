@@ -1,0 +1,22 @@
+{
+  "computer_science.csv": {
+    "url": "https://huggingface.co/datasets/ikala/tmmluplus/resolve/639a64db464b4661feb91817b9edfe43932bdf18/data/computer_science_test.csv",
+    "sha256": "8165c4b05ba91351c7e88252d4a378398936da8785f33d07c311d314a85a979b"
+  },
+  "logic_reasoning.csv": {
+    "url": "https://huggingface.co/datasets/ikala/tmmluplus/resolve/639a64db464b4661feb91817b9edfe43932bdf18/data/logic_reasoning_test.csv",
+    "sha256": "6039c39055d217bd5781b66440386cf5fcfa766a3b94b6e0c3b2c46cd795fbc0"
+  },
+  "statistics_and_machine_learning.csv": {
+    "url": "https://huggingface.co/datasets/ikala/tmmluplus/resolve/639a64db464b4661feb91817b9edfe43932bdf18/data/statistics_and_machine_learning_test.csv",
+    "sha256": "a9285ecaf727daa2c6732f75a41abb197381c2085cfdbde462122d543d2342a9"
+  },
+  "cruxeval.jsonl": {
+    "url": "https://raw.githubusercontent.com/facebookresearch/cruxeval/190faf16d175b5847b0af05d937872b1fb395942/data/cruxeval.jsonl",
+    "sha256": "8368b81047dc5014e4caf5a2f97604eff7644e0ecd7415e3ceeb184bbc2e0c96"
+  },
+  "ifeval.jsonl": {
+    "url": "https://raw.githubusercontent.com/google-research/google-research/26d8ccdab6fec61b5c83ad6327ea8bda9e580288/instruction_following_eval/data/input_data.jsonl",
+    "sha256": "67ffeee0fcb87c317c5b08a2de85557b4a7e96ada6178aa645b4954fe4b53d49"
+  }
+}

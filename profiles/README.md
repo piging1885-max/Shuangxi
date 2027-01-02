@@ -1,6 +1,6 @@
 # 雙溪的專家配置
 
-`balanced.bin` 是雙溪在雙 Intel Arc Pro B60 上測試 128K 同層與 1M 分層版本時共用的初始頻次表。它影響啟動時哪些專家優先留在顯存。推論時模型仍自行選擇專家。它不設定回答長度、角色或思考強度。
+`balanced.bin` 是雙溪在雙 Intel Arc Pro B60 上測試第五版、128K 同層與 1M 分層版本時共用的初始頻次表。它影響啟動時哪些專家優先留在顯存。推論時模型仍自行選擇專家。它不設定回答長度、角色或思考強度。
 
 ## 檔案核對
 
@@ -9,7 +9,7 @@
 | 檔案 | SHA-256 |
 | --- | --- |
 | [雙溪 Balanced](balanced.bin) | `0f6d08ece174338ea62d4c8a937349e5f24ddf8493d9137439bdb5e87332d74c` |
-| [Maya 原始表](https://github.com/mw00/project-maya/blob/a47693dba72018486d0ead05cc4243b8ca73ea85/data/expert-profile-ds4.bin) | `44fb8ea94ba449b1eb2218e867453ff432613ac7fa285ba7087bd683296c97e2` |
+| [Maya 原始表](https://github.com/mw00/MayaEngine/blob/a47693dba72018486d0ead05cc4243b8ca73ea85/data/expert-profile-ds4.bin) | `44fb8ea94ba449b1eb2218e867453ff432613ac7fa285ba7087bd683296c97e2` |
 
 在倉庫根目錄執行 `python3 -B tests/test_release.py` 可離線檢查內建表。切換方式見[建置文件](../BUILD.md#選擇專家頻次檔)。衍生資料保留 [Maya 與 Strata 的授權聲明](../THIRD_PARTY_NOTICES.md)。
 
@@ -19,7 +19,7 @@
 2. 每題都取前後計數的差，去除初始分布及先前題目的累積值。只保留前 40 層。每題每層的 384 個計數各除以該層合計，得到選中比例。只用 `calibrate` 中的備份規劃、Python 除錯及繁中旅遊對話建立配置。
 3. 每層每位專家的分數為 `round(10,000,000 × (0.5 × Maya 比例 + 0.5 × 三題比例平均))`。50% 指兩種分布的相對權重。每張卡實際能留幾位專家，仍取決於引擎及顯存預算。
 
-已有三份各題獨立的計數時，可用以下命令混合。輸入可為 40 層或含三層草稿的 43 層。請先按[上游說明](https://github.com/mw00/project-maya/blob/a47693dba72018486d0ead05cc4243b8ca73ea85/tools/ds4/profile.py)在獨立實驗取得計數。日常啟動器唯讀，無需為使用內建表蒐集任何資料。
+已有三份各題獨立的計數時，可用以下命令混合。輸入可為 40 層或含三層草稿的 43 層。請先按[上游說明](https://github.com/mw00/MayaEngine/blob/a47693dba72018486d0ead05cc4243b8ca73ea85/tools/ds4/profile.py)在獨立實驗取得計數。日常啟動器唯讀，無需為使用內建表蒐集任何資料。
 
 ```bash
 python3 -B profiles/calibrate.py "$MAYA/data/expert-profile-ds4.bin" \
@@ -44,4 +44,4 @@ python3 -B profiles/calibrate.py "$MAYA/data/expert-profile-ds4.bin" \
 | Maya 原始表 | 14.6 | 17.4 | 12.4 | 10.6 |
 | 雙溪 Balanced | 14.7 | 16.9 | 13.5 | 11.6 |
 
-繁中取樣有改善，程式改字稍慢。這組測試沒有評分兩段文字的完整度。新版雙溪的 [32K 四題成績](../README.md) 採用不同的雙卡運算方式，還需要另做同條件比較才能分離配置檔帶來的影響。
+繁中取樣有改善，程式改字稍慢。這組測試沒有評分兩段文字的完整度。[早期雙卡 32K 四題](../docs/HISTORY.md) 和[第五版](../benchmarks/README.md)都另有運算與排程改動，無法單獨量出這份表帶來的差異。

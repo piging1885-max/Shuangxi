@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 568" width="1120" height="568" role="img" aria-labelledby="title desc">
+  <title id="title">One layer on two B60s</title>
+  <desc id="desc">For one GPU-resident expert the two cards split 2,304 columns, alternating the larger share by layer. Other experts can run on CPU. Host-assisted reduction joins both sides.</desc>
+  <rect width="1120" height="568" rx="20" fill="#0a202e"/>
+  <g font-family="Arial, Helvetica, sans-serif">
+    <text x="43" y="57" font-size="27" fill="#d5eeea" font-weight="bold">One routed layer</text>
+    <text x="1078" y="57" font-size="20" fill="#9ec5cc" text-anchor="end" letter-spacing="2">V5  /  TP 2</text>
+    <path stroke="#335060" d="M42 82H1078"/>
+    <path stroke="#6ee6d2" fill="none" stroke-width="3" d="M223 270Q252 270 252 222T290 171H310M776 171H828Q874 171 874 232V248"/>
+    <path stroke="#ffcb80" fill="none" stroke-width="3" d="M223 288Q252 288 252 311T290 335H310M776 335H872"/>
+    <path stroke="#9baec8" fill="none" stroke-width="3" stroke-dasharray="7 6" d="M135 348V466Q135 489 172 489H309M776 489H935Q971 489 971 436V378"/>
+    <g fill="#113442" stroke="#365562" stroke-width="2">
+      <rect x="43" y="209" width="180" height="139" rx="12"/>
+      <rect x="304" y="113" width="472" height="122" rx="12"/>
+      <rect x="304" y="274" width="472" height="122" rx="12"/>
+      <rect x="304" y="445" width="472" height="88" rx="12"/>
+      <rect x="860" y="218" width="217" height="160" rx="12"/>
+    </g>
+    <g fill="#f8f7ef" font-weight="bold" font-size="27" text-anchor="middle">
+      <text x="133" y="266">Router</text>
+      <text x="968" y="279">FP32 sum</text>
+    </g>
+    <g fill="#bfd2db" font-size="22" text-anchor="middle">
+      <text x="133" y="303">6 of 384</text>
+      <text x="968" y="314">host-assisted</text>
+      <text x="968" y="343">reduction</text>
+    </g>
+    <g font-size="24" font-weight="bold">
+      <text x="330" y="156" fill="#70e4d1">B60 · 0</text>
+      <text x="330" y="317" fill="#ffcc89">B60 · 1</text>
+      <text x="330" y="497" fill="#c5d4ee">CPU</text>
+    </g>
+    <g fill="#ebf1f2" font-size="24" text-anchor="end">
+      <text x="749" y="156">1,280 columns</text>
+      <text x="749" y="317">1,024 columns</text>
+      <text x="749" y="497">RAM-resident experts</text>
+    </g>
+    <g stroke-width="25" stroke-dasharray="41 6">
+      <path stroke="#62dcca" d="M331 193h235"/>
+      <path stroke="#355260" d="M566 193h188M331 354h235"/>
+      <path stroke="#ffc780" d="M566 354h188"/>
+    </g>
+    <text x="540" y="262" font-size="20" text-anchor="middle" fill="#a4cdd2">The larger share alternates by layer</text>
+    <path fill="#70e4d1" d="M287 164l13 7-13 7zM867 200l7 13 7-13z"/>
+    <path fill="#ffcb80" d="M287 328l13 7-13 7zM840 328l13 7-13 7z"/>
+    <path fill="#c5d4ee" d="M287 482l13 7-13 7zM964 398l7-13 7 13z"/>
+  </g>
+</svg>

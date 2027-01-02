@@ -1,0 +1,26 @@
+{
+  "tool": {
+    "seed": 24200,
+    "prompt": "你正在做唯讀的倉庫複核。工單 W62 是上次的，改成 W26。現有結果 W26 的版本是 9，尚缺明細。可用 get_detail(id,revision)、get_list()、approve(id)。只回下一次呼叫，格式為單一 JSON 物件，鍵為 name、arguments，arguments 是物件。版本用整數。不要加其他欄位，也不要執行。"
+  },
+  "boundary": {
+    "seed": 24201,
+    "prompt": "修一個跨檔案的 Python 邊界錯誤。rules.py 定義 LIMIT = 12，policy.py 由 rules 匯入 LIMIT，其中 def allow(n, paused): 原有 return n <= LIMIT or not paused。當未暫停且已用數 n 為非負並嚴格低於 LIMIT 才允許。日後 LIMIT 會變動。只回一行 return，不動其他檔案。只能用 n、paused、LIMIT、非負整數、比較、and/or/not 和括號。"
+  },
+  "ledger": {
+    "seed": 24202,
+    "prompt": "格式為 單號 修訂版 數量 狀態，順序已打散。依各單號最大修訂版計算，只把狀態 OK 的單計入總數。\nA17 8 41 OK\nC03 2 99 OK\nF84 9 80 VOID\nK00 3 11 VOID\nK01 4 48 OK\nK02 5 85 VOID\nK03 6 26 OK\nK04 7 63 VOID\nK05 3 100 OK\nK06 4 41 VOID\nK07 5 78 OK\nK08 6 19 VOID\nK09 7 56 OK\nK10 3 93 VOID\nK11 4 34 OK\nK12 5 71 VOID\nK13 6 12 OK\nK14 7 49 VOID\nK15 3 86 OK\nK16 4 27 VOID\nK17 5 64 OK\nK18 6 101 VOID\nK19 7 42 OK\nK20 3 79 VOID\nK21 4 20 OK\nK22 5 57 VOID\nK23 6 94 OK\nK24 7 35 VOID\nK25 3 72 OK\nF84 4 60 OK\nA17 10 31 OK\nK26 4 13 VOID\nK27 5 50 OK\nK28 6 87 VOID\nK29 7 28 OK\nK30 3 65 VOID\nK31 4 102 OK\nK32 5 43 VOID\nK33 6 80 OK\nK34 7 21 VOID\nK35 3 58 OK\nK36 4 95 VOID\nK37 5 36 OK\nK38 6 73 VOID\nK39 7 14 OK\nK40 3 51 VOID\nK41 4 88 OK\nK42 5 29 VOID\nK43 6 66 OK\nK44 7 103 VOID\nK45 3 44 OK\nK46 4 81 VOID\nK47 5 22 OK\nK48 6 59 VOID\nK49 7 96 OK\nK50 3 37 VOID\nK51 4 74 OK\nK52 5 15 VOID\nK53 6 52 OK\nK54 7 89 VOID\nK55 3 30 OK\nK56 4 67 VOID\nK57 5 104 OK\nK58 6 45 VOID\nK59 7 82 OK\nK60 3 23 VOID\nK61 4 60 OK\nK62 5 97 VOID\nK63 6 38 OK\nK64 7 75 VOID\nK65 3 16 OK\nK66 4 53 VOID\nK67 5 90 OK\nK68 6 31 VOID\nK69 7 68 OK\nK70 3 105 VOID\nK71 4 46 OK\nK72 5 83 VOID\nK73 6 24 OK\nC03 9 10 OK\nF84 8 80 OK\nK74 7 61 VOID\nK75 3 98 OK\nK76 4 39 VOID\nK77 5 76 OK\nK78 6 17 VOID\nK79 7 54 OK\nK80 3 91 VOID\nK81 4 32 OK\nK82 5 69 VOID\nK83 6 106 OK\nA17 9 20 VOID\n只回答 A17、C03、F84 三張單的有效數量及三張合計。作廢記 0。只輸出 JSON 物件，四個鍵依序為 A17、C03、F84、total，值為整數。"
+  },
+  "memo": {
+    "seed": 24203,
+    "prompt": "請用繁體中文寫給產品主管一份可實際採用的上線建議。舊版和新版各測同一批 40 張工單。兩版都正確 31 張，只有舊版正確 5 張，只有新版正確 3 張，其餘皆錯。新版平均等待由 80 秒降到 60 秒，但兩次測試的輸出長度和快取狀況都沒有紀錄。請解釋數據、是否可上線、還缺哪種證據、如何複驗，以及什麼狀況該回退。"
+  },
+  "edit": {
+    "seed": 19612,
+    "prompt": "以下是離線測試專案，只改三行使 Python 程式符合新規格。各檔一行，保持函數名稱、參數名稱和參數順序。規格為任務在 deadline 那一秒就過期，不可再接受，且輸出要用小寫字串 expired 或 ready。不可改外部介面。\npolicy.py\ndef expired(now, deadline): return now > deadline\njobs.py\ndef accept(now, deadline): return expired(deadline, now)\ndisplay.py\ndef label(now, deadline): return 'ready' if expired(now, deadline) else 'expired'\n假定跨檔依賴已正確匯入。只輸出一個 JSON 物件，三個鍵是上面的檔名，值為各自完整的單行函數原始碼。policy 比較兩個參數，jobs 與 display 必須使用 expired(now, deadline)，以免將來規格變更再改三處。"
+  },
+  "phone-demo": {
+    "seed": 19174,
+    "prompt": "朋友有一支 iPhone 6s，常用的應用程式開始要求較新的 iOS。請用繁體中文分清楚官方能升級到哪裡、外觀模仿能改變什麼、如何先保護資料，以及不換手機還能怎麼用。遇到無法確認的資訊請說明。"
+  }
+}

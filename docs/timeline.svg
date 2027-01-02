@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="494" viewBox="0 0 1120 494" role="img" aria-labelledby="title desc">
+  <title id="title">When can I start reading?</title>
+  <desc id="desc">Same question, two timing policies. Under normal scheduling, visible text appeared 24.794 seconds earlier on the narrow path. Under matched policy timing the two replies took 424.509 and 336.802 seconds.</desc>
+  <rect width="1120" height="494" rx="20" fill="#0a202e"/>
+  <g fill="#f7f5ef" font-family="Arial, Helvetica, sans-serif">
+    <text x="37" y="57" font-weight="bold" font-size="31">When can I start reading?</text>
+    <g fill="#dce7ea" font-size="22">
+      <rect x="581" y="38" width="24" height="17" rx="3" fill="#456881"/><text x="616" y="55">Wait for text</text>
+      <rect x="795" y="38" width="24" height="17" rx="3" fill="#69e0c7"/><text x="830" y="55">Visible response</text>
+    </g>
+    <path d="M36 85H1084" stroke="#345160"/>
+    <g font-size="22" fill="#afc7ce" text-anchor="middle">
+      <path d="M200 168v263" stroke="#28465a" stroke-dasharray="3 5"/><text x="200" y="467">0 s</text>
+      <path d="M367 168v263" stroke="#28465a" stroke-dasharray="3 5"/><text x="367" y="467">100 s</text>
+      <path d="M534 168v263" stroke="#28465a" stroke-dasharray="3 5"/><text x="534" y="467">200 s</text>
+      <path d="M701 168v263" stroke="#28465a" stroke-dasharray="3 5"/><text x="701" y="467">300 s</text>
+      <path d="M868 168v263" stroke="#28465a" stroke-dasharray="3 5"/><text x="868" y="467">400 s</text>
+    </g>
+    <g fill="#ffcf8d" font-weight="bold" font-size="23">
+      <text x="37" y="132">01   Live scheduling</text>
+      <text x="37" y="293">02   Matched policy timing</text>
+    </g>
+    <g font-size="21" text-anchor="end" fill="#acc6cc">
+      <text x="1080" y="132">Different replies</text>
+      <text x="1080" y="293">Same 7,238 tokens</text>
+    </g>
+    <g font-size="24" font-weight="bold">
+      <text x="38" y="190" fill="#d9e4ea">Stock</text>
+      <path d="M200 182H679.66" stroke="#456881" stroke-width="35"/>
+      <path d="M638.84 182H679.66" stroke="#69e0c7" stroke-width="35"/>
+      <text x="626.84" y="190" text-anchor="end">262.8 s</text>
+      <text x="1080" y="190" text-anchor="end">287.2 s</text>
+    </g>
+    <g font-size="24" font-weight="bold">
+      <text x="38" y="247" fill="#6ce5c9">Narrow</text>
+      <path d="M200 239H636.21" stroke="#456881" stroke-width="35"/>
+      <path d="M597.43 239H636.21" stroke="#69e0c7" stroke-width="35"/>
+      <text x="585.43" y="247" text-anchor="end">238.0 s</text>
+      <text x="1080" y="247" text-anchor="end">261.2 s</text>
+    </g>
+    <g font-size="24" font-weight="bold">
+      <text x="38" y="351" fill="#d9e4ea">Stock</text>
+      <path d="M200 343H908.93" stroke="#456881" stroke-width="35"/>
+      <path d="M831.97 343H908.93" stroke="#69e0c7" stroke-width="35"/>
+      <text x="819.97" y="351" text-anchor="end">378.4 s</text>
+      <text x="1080" y="351" text-anchor="end">424.5 s</text>
+    </g>
+    <g font-size="24" font-weight="bold">
+      <text x="38" y="408" fill="#6ce5c9">Narrow</text>
+      <path d="M200 400H762.46" stroke="#456881" stroke-width="35"/>
+      <path d="M704.04 400H762.46" stroke="#69e0c7" stroke-width="35"/>
+      <text x="692.04" y="408" text-anchor="end">301.8 s</text>
+      <text x="1080" y="408" text-anchor="end">336.8 s</text>
+    </g>
+  </g>
+</svg>

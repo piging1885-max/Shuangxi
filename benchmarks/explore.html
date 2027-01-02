@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>雙溪 Shuangxi · 一個回答的時間</title>
+<style>
+:root{--ink:#102f3a;--muted:#49626b;--teal:#006f63;--line:#cededb;--light:#e2f4ef;--gold:#985016;--rust:#ae412e}
+*{box-sizing:border-box}
+body{margin:0;background:#f5f6f1;color:var(--ink);font:16px/1.65 system-ui,"Microsoft JhengHei","PingFang TC",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1140px;margin:auto;background:white;box-shadow:0 0 80px #0d343808}
+header{background:#0b2531}header svg{display:block;width:100%;height:auto}
+section,footer{padding:36px clamp(18px,4.6vw,62px);border-top:1px solid var(--line)}
+h1,h2,h3,p{margin:0}h1,h2{font-size:clamp(23px,3.1vw,32px);line-height:1.4;letter-spacing:.02em;margin:5px 0 10px}
+h3{font-size:18px}p{max-width:54em;color:var(--muted)}
+.kicker,small{font:600 12px/1.5 ui-monospace,Consolas,monospace;color:var(--teal);letter-spacing:.10em}
+.kicker{display:block}small{color:var(--muted);letter-spacing:0}
+strong{font-weight:750}.line,.numbers,.controls,.tabs,.filters,.metric,.axis{display:flex;align-items:center;gap:10px}
+.numbers{margin:24px 0 18px;gap:0;align-items:stretch;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.metric{flex:1;display:block;padding:17px 22px}.metric+.metric{border-left:1px solid var(--line)}
+.metric:first-child{background:#0e3945;color:white}.metric:first-child small{color:#a7e9d6}
+.metric strong{display:block;font-size:clamp(24px,3vw,34px);letter-spacing:-.02em;line-height:1.3}
+.metric span{display:block;font-size:13px;margin-top:5px}.metric em{font:500 14px system-ui}
+.controls{justify-content:space-between;flex-wrap:wrap;margin-top:22px}
+button,select{color:var(--ink);font:inherit;cursor:pointer}button:focus-visible,select:focus-visible{outline:3px solid #df8e2f;outline-offset:3px}
+select{padding:9px;background:white;border:1px solid #91a9ad;border-radius:7px}
+.tabs,.filters{gap:4px;border-radius:9px;background:#eef4f2;padding:4px;flex-wrap:wrap;width:fit-content}
+.tabs{margin-top:22px}.tabs button,.filters button{background:transparent;border:none;font-size:14px;font-weight:650;padding:8px 15px;border-radius:6px}
+.tabs button[aria-pressed=true],.filters button[aria-pressed=true]{background:#103e48;color:#fff}
+button:hover:not([aria-pressed=true]){background:#e1f2ec}
+.chart{margin:18px 0 10px}.scale,.track{height:14px;background:#eff4f1;border-radius:3px;position:relative}
+.bar{display:block;height:100%;background:#168879;border-radius:3px;transition:width .24s ease-out}
+.row,.legend{display:grid;grid-template-columns:38px 108px 1fr 90px 81px;gap:12px;align-items:center}
+.row{width:100%;padding:9px 10px;border:0;border-bottom:1px solid #e7eeec;background:transparent;font-size:14px;text-align:left}
+.row.selected{border-radius:7px;background:#e9f6f3;box-shadow:inset 3px 0 0 var(--teal)}
+.row .id{font:600 13px ui-monospace,monospace;color:var(--muted)}
+.row strong,.legend .r{text-align:right}.row small{font-size:12px;text-align:right}
+.row.review .bar,.row.partial .bar{background:#d99449}.row.review small,.row.partial small{color:var(--gold)}
+.row.pass small{color:var(--teal)}.row.intervened small{color:var(--rust)}
+.row.intervened .bar{background:repeating-linear-gradient(-45deg,#b55845 0 4px,#f2b6ae 4px 8px)}
+.legend{padding:4px 10px;color:var(--muted);font-size:13px}
+.axis{justify-content:space-between;font-size:12px}
+.guide{position:absolute;height:22px;top:-4px;width:0;border-left:1px dashed #294758}
+.compare{margin-top:16px}.pair{display:grid;grid-template-columns:102px 1fr 120px;gap:14px;align-items:center;padding:9px 0}
+.pair .scale{height:28px;display:flex;overflow:hidden}.pair .wait{background:#174659}
+.pair .body{background:#3ba891}.pair b{text-align:right}.pair div small{display:block}
+.pair code{font:600 14px ui-monospace,Consolas,monospace}
+.key{font-size:13px;gap:16px;color:var(--muted);flex-wrap:wrap}.key i{display:inline-block;margin-right:6px;width:11px;height:11px;background:#174659}.key .b{background:#3ba891}
+.note{margin-top:15px;font-size:15px;border-left:3px solid #cb7a33;padding:9px 16px;background:#fcf6ec;color:#6c3e18}
+.under{font-size:14px;margin-top:13px}.data{display:grid;grid-template-columns:1fr 300px;gap:24px;align-items:start}
+aside{position:sticky;top:16px;border:1px solid var(--line);background:#f8fbf9;border-radius:12px;margin-top:18px;padding:19px 20px}
+aside p{font-size:14px}aside .kicker{margin-bottom:2px}
+dl{margin:14px 0;display:grid;grid-template-columns:1fr auto;row-gap:4px;font-size:14px}dt{color:var(--muted)}
+dd{font-weight:650;margin:0;text-align:right}dd.hi,dt.hi{padding:6px 0;border-block:1px solid #c9deda;color:var(--teal)}
+summary{cursor:pointer;font-weight:700}details{margin-top:18px}details p{margin-top:8px;font-size:14px}
+footer{font-size:14px;background:#102f3a;color:#cde8e1}
+footer strong{color:#83e3ca}
+#missing{padding:2em}#report[hidden]{display:none}
+@media(max-width:1000px){
+  .data{grid-template-columns:1fr;gap:2px}aside{position:static;margin-top:8px}
+  .row,.legend{grid-template-columns:34px 100px 1fr 80px 78px;gap:9px}
+  dl{grid-template-columns:repeat(2,1fr auto);column-gap:20px}
+}
+@media(max-width:640px){
+  section,footer{padding-block:25px}body{font-size:15px}
+  .metric{padding:13px 12px}.metric strong{font-size:22px}.metric em{font-size:12px}
+  .metric span{font-size:12px}.numbers{flex-wrap:wrap;margin:18px 0 10px}.metric:first-child{flex:1 1 100%}
+  .metric:nth-child(2){border-left:0}.metric:first-child strong{font-size:28px}
+  .row,.legend{grid-template-columns:25px 62px 1fr 52px 54px;gap:4px;padding:11px 3px;font-size:12px}
+  .row small{white-space:nowrap}
+  .row .id,.row small,.legend,.axis{font-size:11px}.row.selected{box-shadow:none}
+  .tabs,.filters{gap:2px}.tabs button,.filters button{font-size:13px;padding:8px 10px}
+  .pair{grid-template-columns:77px 1fr 80px;gap:6px;font-size:13px}.pair code,.pair small{font-size:11px}.pair .scale{height:22px}
+  .data{display:flex;flex-direction:column}.chart,aside{width:100%}
+  .chart{max-height:350px;overflow:auto;position:relative}.legend{position:sticky;top:0;background:white;z-index:1}
+  dl{grid-template-columns:1fr auto;gap:2px}small{font-size:11px}
+  select{width:100%}.note{padding:9px 10px}.guide{height:18px;top:-2px}
+}
+@media(prefers-reduced-motion:reduce){.bar{transition:none}}
+@media print{.chart{max-height:none}.data{display:block}section{break-inside:avoid}body{print-color-adjust:exact}}
+</style>
+</head>
+<body>
+<main>
+<header><!--PANORAMA--></header>
+<p id="missing">請在專案根目錄執行 <code>python3 -IB reproduce.py --html shuangxi.html</code>，用瀏覽器開啟產生的檔案並允許本機 JavaScript。</p>
+<div id="report" hidden>
+<section>
+<span class="kicker">01 / SHUANGXI V5　·　同一題，兩種計時</span>
+<h1>一個回答，究竟省下多少時間？</h1>
+<p>雙 B60 · DeepSeek V4.1 Flash 1214 · Huihui UD-IQ3_XXS · Max · 單一串流。切換下方實驗，看看等待正文、整體耗時和每秒生成量如何變化。</p>
+<div id="modes" class="tabs" role="group" aria-label="比較條件">
+<button value="natural" aria-pressed="true">自主調度</button><button value="controlled" aria-pressed="false">固定策略計時</button><button value="dispatch" aria-pressed="false">B2 實驗</button>
+</div>
+<div id="comparison" aria-live="polite"></div>
+</section>
+<section>
+<span class="kicker">02 / NARROW–USM　·　16 次獨立啟動</span>
+<h2>每秒更快，有時反而等得更久</h2>
+<p id="example"></p>
+<div class="controls">
+<div class="filters" id="groups" role="group" aria-label="測試組別">
+<button value="all" aria-pressed="true">全部 16</button><button value="P" aria-pressed="false">先導 9</button><button value="R" aria-pressed="false">重複 7</button>
+</div>
+<select id="metric" aria-label="圖表指標">
+<option value="tps">解碼速度 · tok/s</option><option value="wall_s">整份耗時 · 秒</option>
+<option value="body_s">等待正文 · 秒</option><option value="first_s">第一個 token · 秒</option>
+<option value="reasoning_tokens">思考 tokens</option><option value="output_tokens">總輸出 tokens</option>
+<option value="body_chars">正文字元</option><option value="load_s">啟動 · 秒</option>
+</select>
+</div>
+<div class="data"><div id="chart" class="chart"></div><aside id="detail" aria-live="polite"></aside></div>
+<p class="under" id="caption"></p>
+<details><summary>這批數據能回答什麼？</summary>
+<p>先導組有 7 題通過指定規則，其中 1 題至少 20 tok/s。P03 有 3 次防重複干預，保留等待時間，排除速度分數。P09 有計時，人工驗收僅部分達成。重複組取自 3 道題的 7 次作答，各自啟動新程序，並未清空作業系統的磁碟快取。所有請求的前綴重用都是 0。</p>
+<p>速度包含思考，計為（輸出 tokens − 1）× 1000 ÷ 解碼毫秒。首個 token 和第一段正文從送出請求開始計時，均不含模型啟動。測試模型的容量為 1M，這批輸入只有 54 至 907 tokens。歷史對話與模型內部文字不隨資料散布。</p>
+</details>
+</section>
+<footer><strong>雙溪　/　驗證邊界</strong><br><span id="counters"></span><br>資料來自 benchmarks/ 的 CSV。此頁供離線閱讀，沒有啟動推論或連接工作站。</footer>
+</div>
+</main>
+<script>
+"use strict";
+const data=/*REPORT*/null;
+if(data) {
+const el=id=>document.getElementById(id);
+const fmt=(x,n=3)=>Number(x).toLocaleString("en-US",{minimumFractionDigits:n,maximumFractionDigits:n});
+const percent=x=>(x>=0?"+":"−")+fmt(Math.abs(x*100),2)+"%";
+const runs=data.runs;
+const tags={pass:"規則通過",review:"人工閱讀",partial:"部分符合",intervened:"規則介入"};
+const tasks={logic:"邏輯推理",predict:"預測輸出",format:"格式遵循",cs:"計算機科學",statistics:"統計",tool:"工具參數",boundary:"邊界修正",ledger:"核算帳目",memo:"上線建議",phone:"舊手機長答",unix:"Unix",edit:"三檔改動"};
+const selections={
+ natural:[["live-stock","live-narrow"],"兩次都用第五版。引擎按當時的速度決定推測策略。narrow 多寫了 746 個 token，資料清除的提醒更貼近步驟，卻漏了兩個替代方案。這次比較不能證明品質持平。"],
+ controlled:[["stock","narrow"],"第二次沿用第一次的 12,517 筆策略計時輸入。當次兩份輸出序列相同，包括存疑的細節。這個結果用來隔離計算成本，日常指令無法重播這組歷史條件。"],
+ dispatch:[["v5-record","v5-replay","b2-audit","b2-replay"],"只有第 0、1 層的雙位置工作嘗試動態分派。上方比較第一列和最後一列。末次的專家資料等待明顯偏高。無法把全部差距歸因於分派。B2 未納入公開預設。"]
+};
+function press(group,value) {
+  for(const b of el(group).querySelectorAll("button")) b.setAttribute("aria-pressed",String(b.value===value));
+}
+function metric(label,number,unit,explain) {
+  return '<div class="metric"><small>'+label+'</small><strong>'+number+' <em>'+unit+'</em></strong><span>'+explain+'</span></div>';
+}
+function compare(mode) {
+  press("modes",mode);
+  const [keys,note]=selections[mode], rows=keys.map(k=>data.modes[k]), a=rows[0], b=rows[rows.length-1];
+  const gain=a.wall_s-b.wall_s,body=a.body_s-b.body_s;
+  const span=Math.ceil(Math.max(...rows.map(r=>Number(r.wall_s)))/30)*30;
+  const label=x=>x>=0?"提早":"延後";
+  let h='<div class="numbers">'+metric(b.mode+" · 解碼",fmt(b.tps),"tok/s",fmt(a.tps)+" → "+fmt(b.tps)+"　"+percent(b.tps/a.tps-1))
+      +metric("正文"+label(body),fmt(Math.abs(body)),"秒",fmt(a.body_s,1)+" → "+fmt(b.body_s,1)+" 秒")
+      +metric("答完"+label(gain),fmt(Math.abs(gain)),"秒",fmt(a.wall_s,1)+" → "+fmt(b.wall_s,1)+" 秒")+'</div>';
+  h+='<div class="line key"><span><i></i>等待正文</span><span><i class="b"></i>正文至結束</span><span>共用刻度 0–'+span+' 秒</span></div><div class="compare">';
+  for(const r of rows) {
+    h+='<div class="pair"><div><code>'+r.mode+'</code><small>'+fmt(r.output_tokens,0)+' tokens</small></div>'
+      +'<div class="scale" role="img" aria-label="等待正文 '+r.body_s+' 秒，結束 '+r.wall_s+' 秒"><span class="wait" style="width:'+100*r.body_s/span+'%"></span>'
+      +'<span class="body" style="width:'+100*(r.wall_s-r.body_s)/span+'%"></span></div>'
+      +'<div style="text-align:right"><b>'+fmt(r.wall_s,1)+' 秒</b><small>'+fmt(r.tps)+' tok/s</small></div></div>';
+  }
+  h+='</div>';
+  if(mode==="dispatch") h+='<p class="under">依圖中順序，等候專家資料的累計秒數為 '+rows.map(r=>fmt(r.store_wait_ms/1000,4)).join('、')+'。</p>';
+  el("comparison").innerHTML=h+'<p class="note">'+note+'</p>';
+}
+let group="all", selected="R02";
+function detail(row) {
+  selected=row;
+  for(const b of el("chart").querySelectorAll("button")) {
+    const active=b.value===row;
+    b.classList.toggle("selected",active);
+    b.setAttribute("aria-pressed",String(active));
+  }
+  const r=runs.find(x=>x.row===row);
+  const speed=r.tps==null?"排除":fmt(r.tps)+" tok/s";
+  let h='<span class="kicker">'+row+' / '+r.task.toUpperCase()+'</span><h3>'+tasks[r.task]+' · '+tags[r.check]+'</h3><dl>';
+  const fields=[
+    ["解碼",speed],["第一個 token",r.first_s+" 秒"],["等到正文",r.body_s+" 秒"],["整份耗時",r.wall_s+" 秒"],
+    ["輸入",fmt(r.input_tokens,0)],["總輸出",fmt(r.output_tokens,0)],["思考 tokens",fmt(r.reasoning_tokens,0)],["正文字元",fmt(r.body_chars,0)],
+    ["額外啟動",r.load_s+" 秒"],["前綴重用",r.cached_tokens],["溫度 / 種子",r.temperature+" / "+r.seed],
+    ["規則介入",r.interventions+" 次"]];
+  for(const [k,v] of fields) h+='<dt>'+k+'</dt><dd>'+v+'</dd>';
+  let note=r.tps==null?"此題出現兩次重複懲罰，一次強制結束思考。計時仍保留。":
+    "("+fmt(r.output_tokens,0)+" − 1) × 1,000 ÷ "+fmt(r.decode_ms,3)+" ms = "+fmt(r.tps)+" tok/s。";
+  if(r.task==="phone")note+=" 長答需人工檢視，公開範例另寫。";
+  if(r.task==="memo")note+=" 缺少完整的交錯測試與重複驗證設計。";
+  el("detail").innerHTML=h+'</dl><p>'+note+'</p>';
+}
+function plot(value) {
+  if(value!==group) el("chart").scrollTop=0;
+  group=value;
+  press("groups",value);
+  const key=el("metric").value, rate=key==="tps";
+  const rows=runs.filter(r=>group==="all"||r.row[0]===group);
+  const limits={tps:25,wall_s:400,body_s:400,first_s:15,reasoning_tokens:8000,output_tokens:9000,body_chars:2200,load_s:55};
+  const cap=limits[key];
+  let h='<div class="legend"><span>編號</span><span>題目</span><div class="axis"><span>0</span><span>'+fmt(cap,0)+'</span></div><span class="r">讀值</span><span class="r">檢查</span></div>';
+  for(const r of rows) {
+    const n=r[key], width=n==null?0:100*n/cap;
+    const number=n==null?"—":fmt(n,rate?3:key.endsWith("_s")?2:0);
+    h+='<button class="row '+r.check+'" value="'+r.row+'"><span class="id">'+r.row+'</span><span>'+tasks[r.task]+'</span>'
+       +'<span class="track"><span class="bar" style="width:'+width+'%"></span>'+(rate?'<span class="guide" style="left:80%"></span>':'')+'</span>'
+       +'<strong>'+number+'</strong><small>'+tags[r.check]+'</small></button>';
+  }
+  el("chart").innerHTML=h;
+  el("caption").textContent="選取任一列看完整讀值。"+(rate?"虛線標出 20 tok/s。":"")+"重複組 7 答的解碼中位數為 "+fmt(data.median)+" tok/s。";
+  detail(rows.some(r=>r.row===selected)?selected:rows[0].row);
+}
+for(const [id,fn] of [["modes",compare],["groups",plot],["chart",detail]]) {
+  el(id).addEventListener("click",e=>{const b=e.target.closest("button");if(b)fn(b.value);});
+}
+el("metric").addEventListener("change",()=>plot(group));
+const early=runs.find(r=>r.row==="R02"),late=runs.find(r=>r.row==="R06");
+el("example").textContent="同一道 Unix 題，第二次解碼從 "+fmt(early.tps)+" 升到 "+fmt(late.tps)+" tok/s，答案卻晚了 "+fmt(late.wall_s-early.wall_s,1)+" 秒。選 R02 和 R06 看看思考量多了多少。";
+const [bins,values,calls,transferred]=data.counters;
+el("counters").textContent="獨立診斷共覆蓋 "+bins+" 組投影，核對 "+fmt(values,0)+" 個值和 "+fmt(calls,0)+" 次傳輸的 "+fmt(transferred,0)+" 個值。觀察範圍內未見差異。完整答案品質和跨機穩定性仍待驗證。";
+compare("natural");plot("all");
+el("missing").hidden=true;el("report").hidden=false;
+}
+</script>
+</body>
+</html>

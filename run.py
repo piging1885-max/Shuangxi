@@ -112,9 +112,24 @@ def pack_args(src, pack, model, drafter, tables):
     return cmd + ["--drafter", str(drafter / DRAFT[0]), "--vision", str(pack.parent / "text-only")]
 
 
-def recipe(profile, pack, placement):
+V5_MODES = ("stock", "narrow", "narrow-usm", "audit")
+
+
+def model_id(profile, mode=None, placement="balanced"):
+    """Expose the V5 work policy in /v1/models, keeping both earlier API IDs."""
+    name = f"deepseek-1214-shuangxi-{profile}"
+    if profile == "v5":
+        name += "-" + (mode or "narrow")
+        if placement != "balanced":
+            name += "-" + placement
+    return name
+
+
+def recipe(profile, pack, placement, v5_mode=None):
     require(profile in PROFILES, "unrecognized build profile")
-    parallel = profile == "parallel"
+    require(v5_mode is None or (profile == "v5" and v5_mode in V5_MODES),
+            "--v5-mode requires a v5 engine and a known mode")
+    parallel = profile in ("parallel", "v5")
     env = dict(
         ONEAPI_DEVICE_SELECTOR="level_zero:gpu", ZES_ENABLE_SYSMAN="1",
         SYCL_UR_USE_LEVEL_ZERO_V2="0", MAYA_SYCL_MULTI_DEVICE="1", MAYA_SYCL_GEMM="mkl",
@@ -126,7 +141,7 @@ def recipe(profile, pack, placement):
         DS4_STORE_SPARE="0", DS4_BORROW="1",
     )
     args = ["--pack", str(pack), "--tp", "2" if parallel else "1", "--threads", "on",
-            "--gpus", "0,1", "--max-context", "131072" if parallel else "1048576",
+            "--gpus", "0,1", "--max-context", "131072" if profile == "parallel" else "1048576",
             "--prefill-chunk", "16384", "--reserve-mib", "2304", "--expert-profile", str(placement),
             "--profile-readonly", "--cpu-threads", "0", "--dspark", "on", "--suffix-draft", "3",
             "--mmap-experts", "on", "--ssd-cache", "156", "--ssd-policy", "lru",
@@ -146,6 +161,14 @@ def recipe(profile, pack, placement):
     else:
         env.update(DS4_SPLIT="10,30", WS_1214_XMX_INDEX="3", WS_IQ3_T1="1")
         args.append("--repeatable")
+    if profile == "v5":
+        # The historical 21.65 pair used stock/stock and narrow/narrow on ONE build.
+        # The later repeat series also exported the host import flag.
+        policy = {"stock": "stock", "audit": "check"}.get(v5_mode, "narrow")
+        env.update(SX_PATH="0", SX_GATE_WORK=policy, SX_MX_WORK=policy,
+                   DS4_RHELPER_SKIP_OUT=str(pack.parent / "sx-slots"))
+        if v5_mode == "narrow-usm":
+            env["SYCL_USM_HOSTPTR_IMPORT"] = "1"
     return args, env
 
 
@@ -156,6 +179,8 @@ def main():
     ap.add_argument("--model", type=Path, required=True, help="directory of Huihui IQ3 shards")
     ap.add_argument("--drafter", type=Path, required=True, help="directory of DSpark JSON and BIN")
     ap.add_argument("--split-engram", type=Path, help="optional separate directory of the two XS tables")
+    ap.add_argument("--v5-mode", choices=V5_MODES,
+                    help="v5 only. stock, narrow (default), narrow-usm or numerical audit")
     expert_options(ap)
     ap.add_argument("--hash-weights", action="store_true", help="stream every selected file through SHA-256")
     ap.add_argument("--serve", action="store_true", help="start the local server after pack validation")
@@ -170,6 +195,7 @@ def main():
                 "put just the two XS table GGUFs in --split-engram")
     profile = read(engine / "shuangxi.profile").strip()
     require(profile in PROFILES, "invalid profile")
+    require(a.v5_mode is None or profile == "v5", "--v5-mode requires a v5 engine")
     exe = engine / "shuangxi-ds4"
     require(exe.is_file() and os.access(exe, os.X_OK) and (engine / "libmaya-onemkl.so").is_file(),
             "incomplete engine directory")
@@ -177,12 +203,14 @@ def main():
     trusted_source(src / "serve/server.py", SERVER_SHA)
     placement, choice = select_experts(src, a.expert_preset, a.expert_profile)
     print(f"Engine: {profile} | Expert placement: {choice} (read-only)", flush=True)
+    if profile == "v5":
+        print("V5 mode:", a.v5_mode or "narrow", flush=True)
     os.umask(0o077)
     verify_weights(model, drafter, tables, a.hash_weights)
     with tempfile.TemporaryDirectory(prefix="shuangxi-") as directory:
         work = Path(directory).resolve()
         pack = work / "pack"
-        args, settings = recipe(profile, pack, placement)
+        args, settings = recipe(profile, pack, placement, a.v5_mode)
         env = {k: os.environ[k] for k in ("PATH", "LANG", "LD_LIBRARY_PATH", "MKLROOT", "TBBROOT",
                "OCL_ICD_VENDORS", "XDG_RUNTIME_DIR", "MAYA_API_KEY") if k in os.environ}
         env.update(settings)
@@ -200,11 +228,15 @@ def main():
             print("Pack check complete. No inference was requested.")
             return
         cfg = dict(exe=str(exe), args=args, cwd=str(work), tokenizer=str(pack / "tokenizer"),
-                   backend="intel", gpu=[0, 1], model_name=f"deepseek-1214-shuangxi-{profile}",
+                   backend="intel", gpu=[0, 1], model_name=model_id(profile, a.v5_mode, choice),
                    host=LOOPBACK, port=a.port)
+        if a.v5_mode == "audit":
+            cfg["log"] = str(work / "audit.log")
+            print("Diagnostic mode. After a completed request, before shutdown, inspect with", flush=True)
+            print("python3 -B benchmarks/audit.py", cfg["log"], flush=True)
         config = work / "config.json"
         config.write_text(json.dumps(cfg), encoding="utf-8")
-        print(f"Starting {profile} on loopback port {a.port}. Wait for Maya to report ready.", flush=True)
+        print(f"Starting {cfg['model_name']} on loopback port {a.port}. Wait for Maya to report ready.", flush=True)
         subprocess.run([sys.executable, "-B", "-s", "-m", "serve.server", "--engine", "maya",
                         "--config", str(config), "--host", LOOPBACK, "--port", str(a.port)],
                        cwd=work, env=env, check=True)

@@ -14,3 +14,11 @@ __pycache__/
 /models/
 /pack/
 /runtime/
+/results/
+/datasets/
+/benchmarks/local/
+/shuangxi.html
+/.env.*
+*.pem
+*.key
+*.pfx

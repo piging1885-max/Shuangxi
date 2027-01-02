@@ -1,0 +1,5 @@
+series,mode,seed,temperature,input_tokens,output_tokens,reasoning_tokens,body_chars,first_s,body_s,wall_s,reported_tps,dspark_accepted,dspark_offered,policy_marks,stream_match
+natural,stock,19174,1.0,54,4813,4107,1161,2.541,262.779,287.223,16.903,1846,2220,0,0
+natural,narrow,19174,1.0,54,5559,4760,1417,2.510,237.985,261.204,21.485,2437,3326,0,0
+controlled,stock,19174,1.0,54,7238,6124,1914,2.523,378.424,424.509,17.150,2833,3377,12517,1
+controlled,narrow,19174,1.0,54,7238,6124,1914,2.527,301.823,336.802,21.650,2833,3377,12517,1

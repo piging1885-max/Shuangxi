@@ -5,30 +5,50 @@
       "input": "176b597a5dd792cc40e104b5aee039af09a71b1c1f82be6bdf49ecbf6d8643d5",
       "common": "b135113f56d86a907312ee2eb8141f24769902f1df33c4f113624213956bbdf5",
       "parallel": "9b615c3b218733bee04819b41f072c278ab5e6f5da25dac8b7de2225f4ec47d7",
-      "layered": "aa4f9ad5c2b022bd6b2765ba096630778ca4018d8ce25b89a27f735fd2b0da0b"
+      "layered": "aa4f9ad5c2b022bd6b2765ba096630778ca4018d8ce25b89a27f735fd2b0da0b",
+      "v5": "3fdc7c4164ebe3dc7bc1cd6cc430a012c3d841e3266e6e8e382e3efda54ba159"
     },
     "src/ds4/ds4_kernels.cu": {
       "input": "fa0bc91369ceda40098e06cf59b843cf63108c745d9c767befc24a88e7d42bf2",
       "common": "c36140bcf1ce7ee5e7ce4f24180f4f193d0f2b7342996c2013ba2c1a58698418",
       "parallel": "3a828dcc4ac65a3fff8cc311ba40c632339be47854ad90b4238463bcb680fc3f",
-      "layered": "c36140bcf1ce7ee5e7ce4f24180f4f193d0f2b7342996c2013ba2c1a58698418"
+      "layered": "c36140bcf1ce7ee5e7ce4f24180f4f193d0f2b7342996c2013ba2c1a58698418",
+      "v5": "38543f151d4fef1ddca1089928670bf71d81aa1f9ea2f27afd898bd48c51e49d"
     },
     "src/ds4/ds4_gguf.cu": {
       "input": "e20d40b57963f67a4a3a1c58fba3c8f345c660655154a5ac3d25f51622bc4e56",
       "common": "442d2f3fe0211b56e2bfa09bf64ff41c487877a8bee1dc1742727081518e482b",
       "parallel": "442d2f3fe0211b56e2bfa09bf64ff41c487877a8bee1dc1742727081518e482b",
-      "layered": "442d2f3fe0211b56e2bfa09bf64ff41c487877a8bee1dc1742727081518e482b"
+      "layered": "442d2f3fe0211b56e2bfa09bf64ff41c487877a8bee1dc1742727081518e482b",
+      "v5": "71fa7fdcd11fab3387177293cc0012704b06f6430a3f8dbfe4651331c58a9e1c"
     },
     "src/kernels/cpu/iq_avx2.cpp": {
       "input": "9e8bf32755bd03e9e944f9b7ef479338f27b9404978d8b1cf7456f8c3e9c11c5",
       "common": "e27009e0646900cec52d9492ae42199ca0e26ce370eb7a16f1fe795a646cfe8e",
       "parallel": "e27009e0646900cec52d9492ae42199ca0e26ce370eb7a16f1fe795a646cfe8e",
-      "layered": "38f7f779f8e38dbf4cc75bcfeb84ee14244e93d7d6c1712cbc58a54a9e8ee9ea"
+      "layered": "38f7f779f8e38dbf4cc75bcfeb84ee14244e93d7d6c1712cbc58a54a9e8ee9ea",
+      "v5": "e27009e0646900cec52d9492ae42199ca0e26ce370eb7a16f1fe795a646cfe8e"
     }
   },
   "includes": {
     "ws_ds41_lora.hpp": "837c70d9003998d9da2a180b685f6a9e26e5725322ef1b4a536477188e7a6c16",
     "ws_index_multi.hpp": "5361e102d0f01252e2f8eb57d51bc04785492637c4c9059745c4b3ab2761d9b4",
     "ws_index_xmx.hpp": "37c6842cdae79b1c73c76befaa605cfab8f5b17c3e235366826a16b52b2cdf5f"
+  },
+  "v5": {
+    "main_input": "56bf548c9b0e85a9c691fc09599802cc2ee88890b7683f7a134de9f31d31ac49",
+    "main_result": "5f9c48b0ffde610620a556538a81b142c544fba20b4e0b2f5edc85190caf24c6",
+    "critical_path.hpp": "0997fae3dd971f4b56fd5ab6d8a3f8874dc06b6c66e8698997d01e952966bfda",
+    "core": "7eb311d751f06a5c1527eacdbdf1c544992601b0f2b09fc3897ecea0a09dec9b",
+    "bundle": "84d68d3d412ae07718c043a41425f672c7190f56dc83d34d4c1886d41520d1b6"
+  },
+  "pristine": {
+    "CMakeLists.txt": "62698e10fb57bed166423c7aeeef3009bea6d6d85000949fe0ede486371377fb",
+    "tools/intel_src_pass.py": "0f3d914ba012ecc787549a64239839448deb082f88202ba51079b4f83203a141",
+    "src/ds4/ds4_model.cu": "0f89060d6e66d8cc4503a6bd31c31f894a030dd12f4fc83a50eb3aecba6658c6",
+    "src/ds4/ds4_kernels.cu": "bfd2f53d007e3aaa9aeb93a9cc74c9a21fa360f6e7c4e3e9cca0fab7c516af4c",
+    "src/ds4/ds4_gguf.cu": "73ca8e7cb87d46550dfad511921442b05f2bf249eecb3270274769ad2324d43c",
+    "src/ds4/ds4_main.cpp": "56bf548c9b0e85a9c691fc09599802cc2ee88890b7683f7a134de9f31d31ac49",
+    "src/kernels/cpu/iq_avx2.cpp": "9e8bf32755bd03e9e944f9b7ef479338f27b9404978d8b1cf7456f8c3e9c11c5"
   }
 }

@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 428" width="1440" height="428" role="img" aria-labelledby="title desc">
+  <title id="title">雙溪 Shuangxi</title>
+  <desc id="desc">Two luminous rivers join in the mountains. DeepSeek V4.1 Flash 1214 on two Intel Arc Pro B60 GPUs.</desc>
+  <defs>
+    <linearGradient id="sky" x1="0" x2="1" y1=".2" y2=".6">
+      <stop stop-color="#081d2a"/><stop offset=".44" stop-color="#113949"/>
+      <stop offset=".8" stop-color="#467f83"/><stop offset="1" stop-color="#b0ada0"/>
+    </linearGradient>
+    <linearGradient id="sun" x1="0" x2="0" y1="0" y2="1">
+      <stop stop-color="#ffe5aa"/><stop offset="1" stop-color="#ed9667"/>
+    </linearGradient>
+    <linearGradient id="shade">
+      <stop stop-color="#071c29"/><stop offset=".56" stop-color="#081f2d" stop-opacity=".95"/>
+      <stop offset="1" stop-color="#081f2d" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="water" x1=".5" y1="0" x2=".75" y2="1">
+      <stop stop-color="#a7efd6"/><stop offset=".45" stop-color="#59d7ca"/><stop offset="1" stop-color="#2294a6"/>
+    </linearGradient>
+    <clipPath id="frame"><rect width="1440" height="428" rx="22"/></clipPath>
+    <path id="bankA" d="M410 101L460 93 515 118 546 113 588 142 614 149 640 174 687 183 720 210 787 220 857 251 914 258 988 291 990 307 970 317 812 347 751 375 734 423 596 445"/>
+    <path id="bankB" d="M1496 54L1442 80 1402 82 1376 98 1348 102 1312 128 1284 143 1250 150 1231 170 1190 190 1178 218 1114 244 1106 257 1123 264 1236 277 1288 296 1320 330 1344 389 1400 426"/>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="1440" height="428" fill="url(#sky)"/>
+    <g fill="none" stroke="#cff6df" opacity=".24">
+      <circle cx="1104" cy="148" r="132"/><circle cx="1104" cy="148" r="153"/><circle cx="1104" cy="148" r="191"/>
+      <circle cx="1104" cy="148" r="245"/><circle cx="1104" cy="148" r="323"/>
+    </g>
+    <circle cx="1104" cy="148" r="98" fill="url(#sun)"/>
+    <g fill="#fef1c5" opacity=".72">
+      <path d="M1187 94h181l-92 3zM945 124h125l-75 2zM1291 74h110l-85 2zM757 82h165l-62 2z"/>
+      <circle cx="793" cy="47" r="1.9"/><circle cx="973" cy="76" r="2"/><circle cx="1311" cy="49" r="1.8"/>
+    </g>
+    <g fill="none" stroke="#102f3e" stroke-width="2.5" stroke-linecap="round">
+      <path d="M947 86q9 -1 13 4q5 -8 12 -9M985 65q7 0 10 4q3 -6 9 -7M927 75q5 0 7 3q2 -5 7 -5"/>
+    </g>
+    <path fill="#5f9692" d="M490 199L759 120 792 134 863 100 906 118 922 114 978 143 1012 133 1055 143 1088 128 1120 139 1179 107 1210 125 1296 92 1413 194V320H490Z"/>
+    <path fill="#396f76" d="M477 203L711 114 777 103 820 86 858 110 869 109 936 165 964 171 996 158 1026 169 1070 149 1117 163 1160 149 1239 111 1297 92 1360 109 1440 75V320H477Z"/>
+    <path fill="#8cb7a2" opacity=".56" d="M820 86L858 110 869 109 936 165 886 139 874 130 862 130 840 106 841 117Z M1239 111L1297 92 1264 111 1259 120 1205 138Z"/>
+    <path fill="#255563" d="M582 84L683 57 705 68 728 66 751 81 761 79 823 121 843 144 883 155 908 177 953 189 998 178 1031 193 1083 181 1126 190 1188 164 1214 166 1280 127 1349 124 1440 95V365H582Z"/>
+    <path fill="#142f42" d="M387 105L536 66 617 111 657 108 716 145 723 159 769 173 793 192 861 211 918 192 961 205 1023 204 1055 191 1086 205 1172 185 1245 154 1298 158 1382 99 1440 80V428H387Z"/>
+    <path fill="#1e4a55" d="M591 178L723 169 805 209 851 209 926 240 978 244 990 227 1048 197 1070 203 1103 227 1145 231 1192 240 1440 224V428H460Z"/>
+    <path fill="#092636" d="M0 0L560 97 604 137 623 151 655 159 695 191 750 219 824 231 857 251 914 258 988 291 990 307 970 317 812 347 751 375 734 423 596 445H0Z"/>
+    <path fill="#0a2c3a" d="M1440 79L1402 82 1376 98 1348 102 1312 128 1284 143 1250 150 1231 170 1190 190 1178 218 1114 244 1106 257 1123 264 1236 277 1288 296 1320 330 1344 389 1400 428H1440Z"/>
+    <g stroke="#6ac6bb" fill="none" opacity=".32">
+      <use href="#bankA" transform="translate(-19 9)"/><use href="#bankA" transform="translate(-38 18)"/>
+      <use href="#bankA" transform="translate(-57 27)"/><use href="#bankA" transform="translate(-76 36)"/>
+      <use href="#bankA" transform="translate(-95 45)"/><use href="#bankA" transform="translate(-114 54)"/>
+      <use href="#bankA" transform="translate(-133 63)"/><use href="#bankA" transform="translate(-152 72)"/>
+      <use href="#bankB" transform="translate(10 6)"/><use href="#bankB" transform="translate(20 12)"/>
+      <use href="#bankB" transform="translate(30 18)"/><use href="#bankB" transform="translate(40 24)"/>
+      <use href="#bankB" transform="translate(50 30)"/><use href="#bankB" transform="translate(60 36)"/>
+      <use href="#bankB" transform="translate(70 42)"/><use href="#bankB" transform="translate(80 48)"/>
+      <use href="#bankB" transform="translate(90 54)"/><use href="#bankB" transform="translate(100 60)"/>
+      <use href="#bankB" transform="translate(110 66)"/>
+    </g>
+    <path fill="#6ee6d2" d="M801 168Q982 185 892 204T967 235Q1043 243 1077 273L1049 279Q1034 257 964 248C814 230 824 211 880 203Q971 187 801 168Z"/>
+    <path fill="#ffcb80" d="M1209 146C1079 173 1108 183 1142 195C1194 212 1126 227 1098 236Q1054 252 1078 276L1051 275Q1034 245 1087 231C1180 206 1150 207 1127 195Q1064 171 1209 146Z"/>
+    <path fill="url(#water)" d="M1045 264Q1065 281 1018 303C936 340 783 330 797 394L837 460H1242C1220 400 962 392 966 371C967 346 1149 344 1071 264Z"/>
+    <g stroke="#e4ffec" fill="none" stroke-linecap="round">
+      <path d="M847 177Q947 188 882 204Q796 224 962 239Q1082 253 1055 289C1021 335 776 344 863 395L960 451" stroke-width="2"/>
+      <path d="M1143 166Q1085 182 1146 201Q1178 211 1105 231Q1037 250 1074 291C1110 341 884 346 937 380L1097 435" stroke-width="2.5"/>
+      <path d="M1055 301C1012 343 784 357 1004 406L1109 430" stroke-width="1.4"/>
+    </g>
+    <path fill="#103543" d="M1160 275L1334 310 1440 361V428H1250L1122 386 1076 368 1139 350 1193 326Z"/>
+    <path fill="#071f2d" d="M1440 239L1375 287 1292 318 1279 352 1147 380 1211 406 1242 428H1440Z"/>
+    <rect width="790" height="428" fill="url(#shade)"/>
+    <g font-family="Arial, Helvetica, sans-serif">
+      <text x="70" y="109" font-size="27" font-weight="700" fill="#88e9d4" letter-spacing="4">DEEPSEEK FLASH 1214</text>
+      <text x="62" y="244" font-size="121" letter-spacing="-6" font-weight="700" fill="#f6f4e8">Shuangxi</text>
+      <text x="72" y="336" font-size="35" font-weight="400" fill="#d3e8e4">Intel Arc Pro B60 <tspan fill="#ffcc88">× 2</tspan></text>
+    </g>
+    <g transform="translate(602 133)" stroke="#ffd494" fill="none" stroke-width="3.3" stroke-linejoin="round" stroke-linecap="round">
+      <rect width="70" height="128" rx="9" stroke-width="2"/>
+      <g transform="translate(10 11)">
+        <path d="M8 1L1 12M6 6V26M14 1L16 6M7 6H23M15 7V25M7 12H22M7 18H22M7 25H24"/>
+        <path d="M33 1L26 12M31 6V26M39 1L41 6M32 6H48M40 7V25M32 12H47M32 18H47M32 25H49"/>
+        <path d="M5 31H44Q29 46 2 49M11 32Q24 46 48 49"/>
+      </g>
+      <g transform="translate(10 69)">
+        <path d="M3 3l7 5M1 17l7 5M3 45l7-14M45 1Q33 4 15 5M16 10l4 5M29 9l2 4M45 7l-5 6"/>
+        <path d="M28 14L19 22 32 21M37 16L23 28 42 26M40 22L46 29M14 34H48M32 29Q30 43 14 47M33 35Q39 44 48 47"/>
+      </g>
+    </g>
+  </g>
+</svg>

@@ -1,0 +1,5 @@
+series,mode,seed,temperature,input_tokens,output_tokens,reasoning_tokens,body_chars,first_s,body_s,wall_s,reported_tps,store_wait_ms
+dispatch,v5-record,19174,1.0,54,5267,4334,1586,2.499,222.949,250.375,21.244,7596.8
+dispatch,v5-replay,19174,1.0,54,5267,4334,1586,2.552,223.686,251.122,21.185,7657.8
+dispatch,b2-audit,19174,1.0,54,5267,4334,1586,2.600,226.422,253.973,20.949,7644.2
+dispatch,b2-replay,19174,1.0,54,5267,4334,1586,2.532,237.082,264.546,20.098,20184.3

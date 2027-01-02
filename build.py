@@ -2,7 +2,7 @@
 """Rebuild Shuangxi from an independent, trusted Maya SYCL build tree.
 
 Use a fresh output directory. No model, service or network is required.
-The two patch series share a base. Any source drift is a hard error.
+All profiles share a base. Any source drift is a hard error.
 """
 from __future__ import annotations
 
@@ -20,9 +20,11 @@ ROOT = Path(__file__).resolve().parent
 PIN = "a47693dba72018486d0ead05cc4243b8ca73ea85"
 GPU = ("src/ds4/ds4_model.cu", "src/ds4/ds4_kernels.cu", "src/ds4/ds4_gguf.cu")
 CPU = "src/kernels/cpu/iq_avx2.cpp"
+MAIN = "src/ds4/ds4_main.cpp"
+V5_HEADER = "critical_path.hpp"
 FILES = GPU + (CPU,)
 HEADERS = ("ws_ds41_lora.hpp", "ws_index_multi.hpp", "ws_index_xmx.hpp")
-PROFILES = ("parallel", "layered")
+PROFILES = ("parallel", "layered", "v5")
 HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@\n")
 
 
@@ -54,7 +56,7 @@ def apply_patch(files, delta):
     result = files.copy()
     while i < len(lines):
         name = lines[i][6:].rstrip("\n")
-        require(name in FILES and name not in seen and i + 1 < len(lines)
+        require(name in FILES + (MAIN,) and name in files and name not in seen and i + 1 < len(lines)
                 and lines[i] == f"--- a/{name}\n" and lines[i+1] == f"+++ b/{name}\n",
                 "invalid, unknown or repeated file in patch")
         seen.add(name)
@@ -88,21 +90,42 @@ def apply_patch(files, delta):
     return result
 
 
+def fingerprint(files):
+    """Keep the exact historical byte convention, ignoring local directory names."""
+    pairs = sorted((Path(name).name, digest(text.encode())) for name, text in files.items())
+    require(len(pairs) == len(set(n for n, _ in pairs)), "ambiguous bundle names")
+    return digest(repr(pairs).encode("ascii"))
+
+
 def checked_sources(originals, profile):
     manifest = json.loads(read(ROOT / "sources.json"))
     require(profile in PROFILES and manifest["upstream"] == PIN, "unknown profile or revision")
-    require(set(originals) == set(manifest["files"]) == set(FILES), "unexpected source list")
+    v5 = profile == "v5"
+    require(set(originals) == set(FILES) | ({MAIN} if v5 else set())
+            and set(manifest["files"]) == set(FILES), "unexpected source list")
     require(set(manifest["includes"]) == set(HEADERS), "unexpected header list")
     headers = {n: read(ROOT / "include" / n) for n in HEADERS}
     for n, h in headers.items():
         require(digest(h.encode()) == manifest["includes"][n], f"header differs: {n}")
-    sources = {n: read(p) for n, p in originals.items()}
-    for stage in ("input", "common", profile):
+    sources = {n: read(originals[n]) for n in FILES}
+    stages = ("input", "common", "parallel", "v5") if v5 else ("input", "common", profile)
+    for stage in stages:
+        if stage == "v5":
+            extra = manifest["v5"]
+            sources[MAIN] = read(originals[MAIN])
+            headers[V5_HEADER] = read(ROOT / "include" / V5_HEADER)
+            require(digest(sources[MAIN].encode()) == extra["main_input"], "unexpected Maya main")
+            require(digest(headers[V5_HEADER].encode()) == extra[V5_HEADER], "v5 header differs")
         if stage != "input":
             sources = apply_patch(sources, read(ROOT / "patches" / (stage + ".patch")))
         for n, text in sources.items():
-            require(digest(text.encode()) == manifest["files"][n][stage],
+            expected = extra["main_result"] if n == MAIN else manifest["files"][n][stage]
+            require(digest(text.encode()) == expected,
                     f"{n} differs at {stage}. Check the pinned Maya commit and Intel source pass.")
+    if v5:
+        bundle = {**sources, **headers}
+        require(fingerprint({n: t for n, t in bundle.items() if n != MAIN}) == extra["core"]
+                and fingerprint(bundle) == extra["bundle"], "v5 bundle differs")
     return sources, headers
 
 
@@ -121,7 +144,7 @@ def plan(commands, originals, output):
     args = [x for x in args[2:-2] if not x.startswith("-Wl,--dependency-file=")]
     require(not set(args) & {"&&", "||", ";", "|", ">", "<"}, "unsupported link commands")
     jobs = []
-    for name in FILES:
+    for name in FILES + ((MAIN,) if MAIN in originals else ()):
         source, filename = originals[name], Path(name).name
         candidates = [shlex.split(line) for line in commands if line.endswith(filename)
                       and " -c " in line and (name != CPU or "maya_kernels_cpu.dir" in line)]
@@ -163,8 +186,11 @@ def main():
     trusted_source(src / "tools/intel_src_pass.py", "0f3d914ba012ecc787549a64239839448deb082f88202ba51079b4f83203a141")
     orig = {n: build / "intel_src" / n for n in GPU}
     orig[CPU] = src / CPU
+    if a.profile == "v5":
+        orig[MAIN] = src / MAIN
     sources, headers = checked_sources(orig, a.profile)
-    print(a.profile, "verified 4 source files and 3 headers", flush=True)
+    print(f"{a.profile} verified {len(sources)} source files and {len(headers)} headers", flush=True)
+    print("Bundle SHA-256:", fingerprint({**sources, **headers}), flush=True)
     if a.verify:
         return
     require(a.out is not None and not a.out.is_symlink(), "choose a fresh --out directory")
